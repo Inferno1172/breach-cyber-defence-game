@@ -1,0 +1,67 @@
+# BREACH Multiplayer MVP
+
+A deliberately small networking proof-of-concept. Multiple Pygame clients connect
+to one authoritative WebSocket server, see each other move, and share terminal,
+timer, and breach-meter state.
+
+## Setup
+
+Python 3.10 or newer is recommended.
+
+```powershell
+cd breach_mvp
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+python -m pip install -r requirements.txt
+```
+
+## Local multiplayer test
+
+Run each command in a separate terminal:
+
+```powershell
+# Terminal 1
+python server.py
+
+# Terminal 2
+python client.py localhost
+
+# Terminal 3
+python client.py localhost
+```
+
+Enter a name, press Enter, and choose a role with `1`, `2`, or `3`. Use WASD or
+the arrow keys to move. Stand near a terminal and press `E`; type an answer and
+press Enter to submit it.
+
+The useful smoke test is:
+
+1. Move client one and confirm client two sees it move.
+2. Complete a terminal on either client and confirm it turns green on both.
+3. Submit a wrong answer and confirm the shared breach meter increases.
+4. Close one client and confirm its player disappears from the other.
+
+## LAN test
+
+Allow TCP port `8765` through the host laptop's firewall, find that laptop's LAN
+IP address, and run this on another computer:
+
+```powershell
+python client.py 192.168.1.25
+```
+
+The server listens on `0.0.0.0:8765`; clients default to
+`ws://localhost:8765`.
+
+## MVP protocol
+
+Clients send actions only: `join`, `select_role`, `ready`, `move`, `interact`,
+`submit_answer`, and `reset_game`.
+
+The server owns player positions and all shared task/game state. It validates
+movement bounds, terminal distance, answers, and completed-task status, then
+broadcasts a `state_update` 20 times per second. Direct events include
+`welcome`, `task_opened`, `task_result`, `error`, and `game_over`.
+
+This project intentionally has no accounts, database, matchmaking, external
+assets, combat, or broader hackathon game systems.
