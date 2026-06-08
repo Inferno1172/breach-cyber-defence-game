@@ -10,8 +10,11 @@ import websockets
 
 from config import (
     INTERACTION_RANGE,
+    NORMAL_TERMINALS,
     PLAYER_RADIUS,
     PLAYER_SPEED,
+    PRESSURE_PAD_RADIUS,
+    PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_PORT,
     TERMINALS,
@@ -154,7 +157,11 @@ def main():
         "tasks": {terminal_id: False for terminal_id in TERMINALS},
         "timer": 300,
         "breach_meter": 0,
-        "status": "playing",
+        "status": "lobby",
+        "minimum_players": 2,
+        "pad_occupants": {pad_id: [] for pad_id in PRESSURE_PADS},
+        "pad_unlock_completed": False,
+        "core_unlocked": False,
     }
     popup = None
     answer = ""
@@ -214,8 +221,12 @@ def main():
                     }
                     selected_role = roles[event.key]
                     network.send({"type": "select_role", "role": selected_role})
-                    network.send({"type": "ready", "ready": True})
-                    screen_name = "game"
+                    screen_name = "lobby"
+                elif screen_name == "lobby" and event.key == pygame.K_SPACE:
+                    player = state["players"].get(player_id, {})
+                    network.send(
+                        {"type": "ready", "ready": not player.get("ready", False)}
+                    )
                 elif screen_name == "game" and event.key == pygame.K_e:
                     player = state["players"].get(player_id)
                     terminal_id = nearest_terminal(player)
@@ -246,6 +257,10 @@ def main():
                 player_id = message["player_id"]
             elif message_type == "state_update":
                 state = message["state"]
+                if state["status"] == "playing":
+                    screen_name = "game"
+                elif state["status"] == "lobby" and screen_name == "game":
+                    screen_name = "lobby"
             elif message_type == "task_opened":
                 popup = message
                 answer = ""
@@ -325,6 +340,77 @@ def main():
                 pygame.draw.rect(screen, color, (260, y, 480, 62), 2, 6)
                 draw_text(screen, font, f"{index}  {role}", TEXT, 290, y + 18)
 
+        elif screen_name == "lobby":
+            draw_text(
+                screen,
+                title_font,
+                "Mission Lobby",
+                TEXT,
+                WINDOW_WIDTH // 2,
+                105,
+                center=True,
+            )
+            draw_text(
+                screen,
+                font,
+                "All connected players must be ready",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                150,
+                center=True,
+            )
+            players = list(state["players"].values())
+            for index, player in enumerate(players):
+                y = 205 + index * 62
+                color = tuple(player.get("color", MUTED))
+                pygame.draw.rect(screen, PANEL, (220, y, 560, 48), border_radius=5)
+                pygame.draw.rect(screen, color, (220, y, 560, 48), 2, 5)
+                draw_text(screen, font, player["name"], TEXT, 240, y + 12)
+                draw_text(
+                    screen,
+                    small_font,
+                    player.get("role") or "Choosing role",
+                    MUTED,
+                    440,
+                    y + 15,
+                )
+                ready_text = "READY" if player.get("ready") else "NOT READY"
+                ready_color = GREEN if player.get("ready") else YELLOW
+                draw_text(screen, small_font, ready_text, ready_color, 660, y + 15)
+
+            own_player = state["players"].get(player_id, {})
+            enough_players = len(players) >= state.get("minimum_players", 2)
+            if not enough_players:
+                prompt = (
+                    f"Waiting for players ({len(players)}/"
+                    f"{state.get('minimum_players', 2)})"
+                )
+                prompt_color = YELLOW
+            elif own_player.get("ready"):
+                prompt = "You are ready. Press SPACE to cancel."
+                prompt_color = GREEN
+            else:
+                prompt = "Press SPACE when ready"
+                prompt_color = TEXT
+            draw_text(
+                screen,
+                font,
+                prompt,
+                prompt_color,
+                WINDOW_WIDTH // 2,
+                585,
+                center=True,
+            )
+            draw_text(
+                screen,
+                small_font,
+                f"Your role: {selected_role}",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                625,
+                center=True,
+            )
+
         else:
             pygame.draw.rect(screen, PANEL, (0, 0, WINDOW_WIDTH, 82))
             draw_text(screen, font, f"Players: {len(state['players'])}", TEXT, 20, 16)
@@ -338,7 +424,10 @@ def main():
                 380,
                 16,
             )
-            completed = sum(bool(value) for value in state["tasks"].values())
+            completed = sum(
+                bool(state["tasks"].get(terminal_id))
+                for terminal_id in NORMAL_TERMINALS
+            )
             draw_text(screen, font, f"Tasks: {completed}/3", TEXT, 590, 16)
             draw_text(screen, small_font, "Move: WASD/arrows   Interact: E", MUTED, 20, 52)
 
@@ -349,7 +438,9 @@ def main():
 
             for terminal_id, terminal in TERMINALS.items():
                 complete = state["tasks"].get(terminal_id, False)
-                color = GREEN if complete else terminal["color"]
+                is_core = terminal_id == "terminal_core"
+                locked = is_core and not state.get("core_unlocked", False)
+                color = GREEN if complete else (MUTED if locked else terminal["color"])
                 rect = pygame.Rect(0, 0, 140, 72)
                 rect.center = (terminal["x"], terminal["y"])
                 pygame.draw.rect(screen, (28, 39, 56), rect, border_radius=5)
@@ -363,15 +454,59 @@ def main():
                     rect.y + 18,
                     center=True,
                 )
+                if complete:
+                    terminal_status = "COMPLETE"
+                elif locked:
+                    terminal_status = "LOCKED"
+                else:
+                    terminal_status = "Press E nearby"
                 draw_text(
                     screen,
                     small_font,
-                    "COMPLETE" if complete else "Press E nearby",
+                    terminal_status,
                     color,
                     rect.centerx,
                     rect.y + 47,
                     center=True,
                 )
+
+            for pad_id, pad in PRESSURE_PADS.items():
+                active = bool(state.get("pad_occupants", {}).get(pad_id))
+                pad_color = GREEN if active else (80, 95, 115)
+                pygame.draw.circle(
+                    screen,
+                    pad_color,
+                    (pad["x"], pad["y"]),
+                    PRESSURE_PAD_RADIUS,
+                    4,
+                )
+                draw_text(
+                    screen,
+                    small_font,
+                    "ACTIVE" if active else "PRESSURE PAD",
+                    pad_color,
+                    pad["x"],
+                    pad["y"],
+                    center=True,
+                )
+
+            unlock_text = (
+                "Core Server Unlocked"
+                if state.get("core_unlocked")
+                else "Core Server Locked"
+            )
+            if state.get("pad_unlock_completed") and not state.get("core_unlocked"):
+                unlock_text += " - complete all 3 terminals"
+            elif completed == 3 and not state.get("pad_unlock_completed"):
+                unlock_text += " - activate both pressure pads"
+            draw_text(
+                screen,
+                small_font,
+                unlock_text,
+                GREEN if state.get("core_unlocked") else YELLOW,
+                760,
+                55,
+            )
 
             for other_id, player in state["players"].items():
                 color = tuple(player.get("color", (220, 220, 220)))
@@ -424,15 +559,31 @@ def main():
                 for line in wrapped_lines(font, popup["question"], 610):
                     draw_text(screen, font, line, TEXT, 195, y)
                     y += 28
-                draw_text(screen, small_font, f"Hint: {popup['hint']}", MUTED, 195, y + 15)
                 if popup.get("role_bonus"):
                     draw_text(
                         screen,
                         small_font,
-                        "ROLE BONUS: You are specialised for this task.",
+                        "ROLE BONUS",
                         GREEN,
                         195,
-                        y + 45,
+                        y + 15,
+                    )
+                    draw_text(
+                        screen,
+                        small_font,
+                        f"Hint: {popup['hint']}",
+                        MUTED,
+                        195,
+                        y + 42,
+                    )
+                elif popup["terminal_id"] != "terminal_core":
+                    draw_text(
+                        screen,
+                        small_font,
+                        "No role hint available.",
+                        MUTED,
+                        195,
+                        y + 15,
                     )
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)

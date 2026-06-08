@@ -23,5 +23,11 @@ CHALLENGES = {
         "answer": "185.199.108.1",
         "hint": "Repeated failed logins are suspicious.",
     },
+    "terminal_core": {
+        "title": "Core Server Shutdown",
+        "role": None,
+        "question": "Enter the emergency command to contain the breach.",
+        "answer": "SHUTDOWN",
+        "hint": "",
+    },
 }
-

@@ -13,6 +13,13 @@ MAX_Y = WINDOW_HEIGHT - PLAYER_RADIUS
 
 INTERACTION_RANGE = 80
 GAME_DURATION_SECONDS = 300
+MIN_PLAYERS = 2
+PRESSURE_PAD_RADIUS = 38
+
+PRESSURE_PADS = {
+    "pad_left": {"x": 350, "y": 510},
+    "pad_right": {"x": 650, "y": 510},
+}
 
 TERMINALS = {
     "terminal_python": {
@@ -33,11 +40,22 @@ TERMINALS = {
         "y": 250,
         "color": (70, 220, 150),
     },
+    "terminal_core": {
+        "label": "Core Server",
+        "x": 500,
+        "y": 390,
+        "color": (245, 205, 80),
+    },
 }
+
+NORMAL_TERMINALS = (
+    "terminal_python",
+    "terminal_crypto",
+    "terminal_network",
+)
 
 ROLE_COLORS = {
     "Python Engineer": (70, 150, 255),
     "Cryptographer": (190, 100, 255),
     "Network Analyst": (70, 220, 150),
 }
-
