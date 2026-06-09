@@ -1,5 +1,6 @@
 import asyncio
 import json
+from pathlib import Path
 import queue
 import sys
 import threading
@@ -31,6 +32,11 @@ GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
 CARET_BLINK_SECONDS = 0.45
+SPRITE_HEIGHT = 72
+IDLE_ANIMATION_FPS = 7
+RUN_ANIMATION_FPS = 12
+POSITION_SMOOTHING = 18
+SPRITE_ROOT = Path(__file__).resolve().parent / "assets" / "sprites" / "engineer"
 
 
 class NetworkClient:
@@ -115,6 +121,114 @@ def draw_typing_indicator(surface, font, text, x, y, color, now):
     pygame.draw.rect(surface, color, caret_rect)
 
 
+def load_animation_frames(folder_name, prefix):
+    frames = []
+    folder = SPRITE_ROOT / folder_name
+    for path in sorted(folder.glob(f"{prefix}*.png")):
+        image = pygame.image.load(str(path)).convert_alpha()
+        width, height = image.get_size()
+        if width < 10 or height < 10:
+            continue
+        scale = SPRITE_HEIGHT / height
+        size = (int(width * scale), SPRITE_HEIGHT)
+        frames.append(pygame.transform.smoothscale(image, size))
+    return frames
+
+
+def load_player_sprites():
+    sprites = {
+        "idle": load_animation_frames("idle", "idle"),
+        "run": load_animation_frames("run", "run"),
+    }
+    if not sprites["idle"] or not sprites["run"]:
+        print("Sprite frames missing; falling back to circle players.")
+    return sprites
+
+
+def update_player_visuals(visuals, players, dt, now):
+    for missing_id in set(visuals) - set(players):
+        del visuals[missing_id]
+
+    smoothing = 1 - pow(2.718281828, -POSITION_SMOOTHING * dt)
+    for player_id, player in players.items():
+        target_x = float(player["x"])
+        target_y = float(player["y"])
+        visual = visuals.setdefault(
+            player_id,
+            {
+                "x": target_x,
+                "y": target_y,
+                "target_x": target_x,
+                "target_y": target_y,
+                "facing": 1,
+                "moving_until": 0,
+            },
+        )
+        target_dx = target_x - visual["target_x"]
+        target_dy = target_y - visual["target_y"]
+        if abs(target_dx) > 0.2 or abs(target_dy) > 0.2:
+            visual["moving_until"] = now + 0.18
+            if abs(target_dx) > 0.1:
+                visual["facing"] = 1 if target_dx > 0 else -1
+
+        visual["target_x"] = target_x
+        visual["target_y"] = target_y
+        visual["x"] += (target_x - visual["x"]) * smoothing
+        visual["y"] += (target_y - visual["y"]) * smoothing
+
+
+def draw_player(surface, sprites, small_font, player, visual, is_current, now):
+    color = tuple(player.get("color", (220, 220, 220)))
+    position = (int(visual["x"]), int(visual["y"]))
+    moving = (
+        now < visual["moving_until"]
+        or abs(visual["target_x"] - visual["x"]) > 1.0
+        or abs(visual["target_y"] - visual["y"]) > 1.0
+    )
+    animation = "run" if moving else "idle"
+    frames = sprites.get(animation) or sprites.get("idle") or []
+
+    if frames:
+        fps = RUN_ANIMATION_FPS if moving else IDLE_ANIMATION_FPS
+        frame = frames[int(now * fps) % len(frames)]
+        if visual["facing"] < 0:
+            frame = pygame.transform.flip(frame, True, False)
+        rect = frame.get_rect(midbottom=(position[0], position[1] + PLAYER_RADIUS))
+        shadow_rect = pygame.Rect(0, 0, 44, 12)
+        shadow_rect.center = (position[0], position[1] + PLAYER_RADIUS - 3)
+        pygame.draw.ellipse(surface, (4, 8, 14), shadow_rect)
+        if is_current:
+            outline = rect.inflate(8, 8)
+            pygame.draw.rect(surface, TEXT, outline, 2, border_radius=8)
+        else:
+            pygame.draw.rect(surface, color, rect.inflate(4, 4), 2, border_radius=6)
+        surface.blit(frame, rect)
+    else:
+        pygame.draw.circle(surface, color, position, PLAYER_RADIUS)
+        if is_current:
+            pygame.draw.circle(surface, TEXT, position, PLAYER_RADIUS + 5, 3)
+
+    label = player["name"] + (" (YOU)" if is_current else "")
+    draw_text(
+        surface,
+        small_font,
+        label,
+        TEXT,
+        position[0],
+        position[1] - 62,
+        center=True,
+    )
+    draw_text(
+        surface,
+        small_font,
+        player.get("role") or "Choosing role",
+        MUTED,
+        position[0],
+        position[1] - 46,
+        center=True,
+    )
+
+
 def wrapped_lines(font, text, max_width):
     words = text.split()
     lines = []
@@ -156,6 +270,7 @@ def main():
     pygame.init()
     screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
     pygame.display.set_caption("BREACH Multiplayer MVP")
+    sprites = load_player_sprites()
     clock = pygame.time.Clock()
     title_font = pygame.font.SysFont("consolas", 36, bold=True)
     font = pygame.font.SysFont("consolas", 20)
@@ -189,10 +304,14 @@ def main():
     notice_color = MUTED
     notice_until = 0
     last_move_sent = 0.0
+    player_visuals = {}
+    last_frame_time = time.monotonic()
     running = True
 
     while running:
         now = time.monotonic()
+        dt = min(0.05, now - last_frame_time)
+        last_frame_time = now
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -343,6 +462,7 @@ def main():
                     }
                 )
                 last_move_sent = now
+        update_player_visuals(player_visuals, state["players"], dt, now)
 
         screen.fill(BG)
         if screen_name == "name":
@@ -687,30 +807,17 @@ def main():
             )
 
             for other_id, player in state["players"].items():
-                color = tuple(player.get("color", (220, 220, 220)))
-                position = (int(player["x"]), int(player["y"]))
-                pygame.draw.circle(screen, color, position, PLAYER_RADIUS)
-                if other_id == player_id:
-                    pygame.draw.circle(screen, TEXT, position, PLAYER_RADIUS + 5, 3)
-                label = player["name"] + (" (YOU)" if other_id == player_id else "")
-                draw_text(
-                    screen,
-                    small_font,
-                    label,
-                    TEXT,
-                    position[0],
-                    position[1] - 43,
-                    center=True,
-                )
-                draw_text(
-                    screen,
-                    small_font,
-                    player.get("role") or "Choosing role",
-                    MUTED,
-                    position[0],
-                    position[1] - 27,
-                    center=True,
-                )
+                visual = player_visuals.get(other_id)
+                if visual:
+                    draw_player(
+                        screen,
+                        sprites,
+                        small_font,
+                        player,
+                        visual,
+                        other_id == player_id,
+                        now,
+                    )
 
             player = state["players"].get(player_id)
             close_terminal = nearest_terminal(player)
