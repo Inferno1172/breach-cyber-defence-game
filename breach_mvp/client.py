@@ -14,8 +14,6 @@ from config import (
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
     PLAYER_SPEED,
-    PRESSURE_PAD_RADIUS,
-    PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_PORT,
     TERMINAL_HEIGHT,
@@ -293,16 +291,7 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
         label,
         TEXT,
         position[0],
-        position[1] - 62,
-        center=True,
-    )
-    draw_text(
-        surface,
-        small_font,
-        player.get("life_state") or player.get("specialty") or "Choosing specialty",
-        MUTED,
-        position[0],
-        position[1] - 46,
+        position[1] - 54,
         center=True,
     )
 
@@ -477,12 +466,8 @@ def main():
         "vote_result_seconds": 3,
         "vote_result_tied": False,
         "vote_result_tied_options": [],
-        "pad_occupants": {pad_id: [] for pad_id in PRESSURE_PADS},
-        "pad_unlock_completed": False,
-        "core_unlocked": False,
         "phase": "lobby",
         "result": None,
-        "known_fragments": [],
         "global_progress": 0,
         "recovery_task": {"active": False, "holder": None},
         "bodies": {},
@@ -549,16 +534,13 @@ def main():
                     pass
                 elif popup:
                     if event.key == pygame.K_RETURN:
-                        if popup.get("kind") == "flag":
-                            network.send({"type": "submit_flag", "flag": answer})
-                        else:
-                            network.send(
-                                {
-                                    "type": "submit_answer",
-                                    "terminal_id": popup["terminal_id"],
-                                    "answer": answer,
-                                }
-                            )
+                        network.send(
+                            {
+                                "type": "submit_answer",
+                                "terminal_id": popup["terminal_id"],
+                                "answer": answer,
+                            }
+                        )
                     elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
                         index = event.key - pygame.K_1
                         options = popup.get("options", [])
@@ -663,9 +645,7 @@ def main():
                         set_player_fixing(player_visuals, player_id, True, now)
                         me = state["players"].get(player_id, {})
                         terminal_label = TERMINALS.get(terminal_id, {}).get("label", "System")
-                        if terminal_id == "terminal_core":
-                            action_label = "Opening lab control"
-                        elif me.get("social_role") == "impostor":
+                        if me.get("social_role") == "impostor":
                             action_label = "Generating attack challenge"
                         else:
                             action_label = "Generating repair challenge"
@@ -1081,18 +1061,12 @@ def main():
             for terminal_id, terminal in TERMINALS.items():
                 task = state["tasks"].get(terminal_id, {})
                 complete = task_completed(task)
-                is_core = terminal_id == "terminal_core"
-                locked = is_core and not state.get("core_unlocked", False)
                 cooling = isinstance(task, dict) and task.get("cooldown_remaining", 0) > 0
                 sabotaged = isinstance(task, dict) and task.get("sabotaged")
                 color = system_health_color(task, terminal["color"])
-                if locked:
-                    color = MUTED
-                elif sabotaged and not complete:
+                if sabotaged and not complete:
                     color = RED
-                if is_core:
-                    terminal_status = "Lab restored" if state.get("core_unlocked") else "Restore systems"
-                elif isinstance(task, dict) and "health" in task and cooling:
+                if isinstance(task, dict) and "health" in task and cooling:
                     action_label = "Attack" if me.get("social_role") == "impostor" else "Repair"
                     terminal_status = (
                         f"{action_label} lock {task.get('cooldown_remaining')}s | "
@@ -1127,26 +1101,6 @@ def main():
                         color,
                         terminal_id == close_terminal,
                     )
-
-            for pad_id, pad in PRESSURE_PADS.items():
-                active = bool(state.get("pad_occupants", {}).get(pad_id))
-                pad_color = GREEN if active else (80, 95, 115)
-                pygame.draw.circle(
-                    screen,
-                    pad_color,
-                    (pad["x"], pad["y"]),
-                    PRESSURE_PAD_RADIUS,
-                    4,
-                )
-                draw_text(
-                    screen,
-                    small_font,
-                    "ACTIVE" if active else "PRESSURE PAD",
-                    pad_color,
-                    pad["x"],
-                    pad["y"],
-                    center=True,
-                )
 
             for other_id, player in state["players"].items():
                 visual = player_visuals.get(other_id)
@@ -1282,7 +1236,7 @@ def main():
                         195,
                         y + 42,
                     )
-                elif popup["terminal_id"] != "terminal_core":
+                else:
                     draw_text(
                         screen,
                         small_font,
@@ -1291,7 +1245,7 @@ def main():
                         195,
                         y + 15,
                     )
-                input_label = "Final flag" if popup.get("kind") == "flag" else "Answer"
+                input_label = "Answer"
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)
                 draw_text(screen, small_font, f"{input_label}:", MUTED, 205, 421)

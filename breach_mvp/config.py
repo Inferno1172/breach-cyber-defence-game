@@ -17,7 +17,6 @@ TERMINAL_HEIGHT = 72
 TERMINAL_COLLISION_PADDING = 8
 GAME_DURATION_SECONDS = 300
 MIN_PLAYERS = 3
-PRESSURE_PAD_RADIUS = 38
 DIFFICULTIES = ("easy", "medium", "hard")
 TASK_COOLDOWN_SECONDS = 30
 SYSTEM_START_HEALTH = 50
@@ -35,12 +34,6 @@ RECOVERY_INTERVAL_SECONDS = 120
 REVIVE_RANGE = 65
 BODY_REPORT_RANGE = 80
 ANGEL_HINT_RANGE = 110
-FINAL_FLAG = "CTF{PYTH0N_RULES}"
-
-PRESSURE_PADS = {
-    "pad_left": {"x": 350, "y": 510},
-    "pad_right": {"x": 650, "y": 510},
-}
 
 MEETING_BUTTON = {"x": 500, "y": 585}
 RECOVERY_TASK = {"label": "Recovery Task", "x": 850, "y": 510, "color": (255, 165, 80)}
@@ -71,12 +64,6 @@ TERMINALS = {
         "x": 750,
         "y": 250,
         "color": (70, 220, 150),
-    },
-    "terminal_core": {
-        "label": "Core Server",
-        "x": 500,
-        "y": 390,
-        "color": (245, 205, 80),
     },
 }
 

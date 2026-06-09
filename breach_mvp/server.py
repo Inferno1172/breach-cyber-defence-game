@@ -25,7 +25,6 @@ from config import (
     BODY_REPORT_RANGE,
     BROADCAST_HZ,
     DIFFICULTIES,
-    FINAL_FLAG,
     GAME_DURATION_SECONDS,
     INFRASTRUCTURE_SYSTEMS,
     INTERACTION_RANGE,
@@ -448,10 +447,6 @@ def living_crewmates():
     ]
 
 
-def core_unlocked():
-    return all_systems_restored()
-
-
 def distance(a, b):
     return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
 
@@ -647,20 +642,16 @@ def public_state(viewer_id):
         "vote_result_seconds": vote_result_seconds,
         "vote_result_tied": vote_result_tied,
         "vote_result_tied_options": vote_result_tied_options,
-        "core_unlocked": core_unlocked(),
-        "known_fragments": list(known_fragments),
         "global_progress": restored_progress,
         "meeting": serialize_meeting(),
         "recovery_task": serialize_recovery_task(),
         "bodies": bodies,
-        "final_flag_length": len(FINAL_FLAG),
         "manual_disabled_remaining": max(0, int(manual_disabled_until - now())),
         "effects": serialize_effects(viewer_id),
         "map_indicators": {
             "active_tasks": list(tasks),
             "sabotaged_tasks": [tid for tid, task in tasks.items() if task["sabotaged"]],
             "recovery_task": recovery_task["active"],
-            "exit_gate": core_unlocked(),
         },
     }
 
@@ -1090,28 +1081,6 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Interactions are only available during play.")
             return
         terminal_id = message.get("terminal_id")
-        if terminal_id == "terminal_core":
-            if not terminal_in_range(player, "terminal_core"):
-                await send_error(websocket, "Move closer to the Exit Gate.")
-                return
-            if not core_unlocked():
-                await send_error(websocket, "Restore all infrastructure systems first.")
-                return
-            set_player_activity(player, "fixing")
-            await send(
-                websocket,
-                {
-                    "type": "task_opened",
-                    "kind": "flag",
-                    "terminal_id": "terminal_core",
-                    "title": "Final Flag Submission",
-                    "question": "Assemble and submit the recovered infrastructure flag.",
-                    "options": [],
-                    "hint": "Use the fragments recovered by restored systems.",
-                    "role_bonus": False,
-                },
-            )
-            return
         if terminal_id == "recovery_task":
             if not recovery_task["active"] or not recovery_in_range(player):
                 await send_error(websocket, "No recovery system is available here.")
@@ -1271,47 +1240,8 @@ async def handle_message(websocket, player_id, message):
         )
 
     elif message_type == "submit_flag":
-        if game_status != "playing":
-            return
         set_player_activity(player, "")
-        if not player_contributes_progress(player):
-            await send_error(websocket, "Only living defenders can submit the final flag.")
-            return
-        if not core_unlocked():
-            await send_error(websocket, "Restore all infrastructure systems first.")
-            return
-        if not terminal_in_range(player, "terminal_core"):
-            await send_error(websocket, "Move closer to the Exit Gate.")
-            return
-        submitted = str(message.get("flag", "")).strip()
-        if submitted == FINAL_FLAG:
-            set_game_over("win", "crewmate_win")
-            await send(
-                websocket,
-                {
-                    "type": "task_result",
-                    "terminal_id": "terminal_core",
-                    "correct": True,
-                    "message": "Flag accepted. Lab restored!",
-                    "correct_answer": FINAL_FLAG,
-                    "explanation": "The final flag proves every infrastructure system was restored and the lab is operational.",
-                    "relevance": "Final validation is common in incident response: teams confirm recovery before returning systems to production.",
-                },
-            )
-        else:
-            breach_meter = min(100, breach_meter + 5)
-            await send(
-                websocket,
-                {
-                    "type": "task_result",
-                    "terminal_id": "terminal_core",
-                    "correct": False,
-                    "message": "Wrong flag. System integrity reduced by 5.",
-                    "correct_answer": "Recover all fragments to assemble the final flag.",
-                    "explanation": "The submitted flag did not match the restored infrastructure evidence.",
-                    "relevance": "Validation prevents teams from declaring recovery before critical evidence and service checks are complete.",
-                },
-            )
+        await send_error(websocket, "Core Server and final flag flow are removed in this demo.")
 
     elif message_type == "kill":
         await send_error(websocket, "Direct defender elimination is disabled. Use attacker abilities.")
