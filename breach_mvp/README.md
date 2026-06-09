@@ -65,7 +65,7 @@ Flow:
 
 - Move: `WASD` or arrow keys
 - Repair or attack nearby system: `E`
-- Manual: `F1` or click the bottom-right Manual button
+- Guide: click the bottom-right Guide button
 - Attacker abilities: `X`, then spend Attack Points with `1-3`
 - Reset after game over: `R`
 
@@ -96,7 +96,7 @@ Flow:
   - Python Engineer: programming repair or attack bonus
   - Cryptographer: pwn repair or attack bonus
   - Network Analyst: reverse-engineering repair or attack bonus
-- In-game manual explains the current lab status, core loop, and attacker
+- In-game Guide explains the current lab status, core loop, and attacker
   abilities
 
 Compatibility note: the internal JSON protocol still uses legacy values such

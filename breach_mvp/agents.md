@@ -102,14 +102,14 @@ Enter joins or submits text answers.
 Space toggles lobby ready.
 Number keys choose specialty, vote difficulty, answer MCQs, or choose ability targets.
 E interacts with Data Center, Network Core, and Power Grid.
-F1 opens the Lab Guide.
+The bottom-right Guide button opens the Lab Guide.
 X opens or closes the attacker ability menu for attackers.
 R resets after game over.
 Escape closes the most local open panel first.
 K, V, H, and Tab are not part of the current demo action set.
 
 ## UI Design System
-The game UI is restrained, dense, and utilitarian.
+The top HUD should show one Lab Health percentage, not duplicate integrity/restored metrics.
 Prioritize contrast, scanability, and state clarity.
 Use cards only for panels, modals, or repeated entities.
 Do not nest cards inside cards.
