@@ -14,8 +14,6 @@ from config import (
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
     PLAYER_SPEED,
-    PRESSURE_PAD_RADIUS,
-    PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_PORT,
     TERMINAL_HEIGHT,
@@ -477,8 +475,6 @@ def main():
         "vote_result_seconds": 3,
         "vote_result_tied": False,
         "vote_result_tied_options": [],
-        "pad_occupants": {pad_id: [] for pad_id in PRESSURE_PADS},
-        "pad_unlock_completed": False,
         "core_unlocked": False,
         "phase": "lobby",
         "result": None,
@@ -1127,26 +1123,6 @@ def main():
                         color,
                         terminal_id == close_terminal,
                     )
-
-            for pad_id, pad in PRESSURE_PADS.items():
-                active = bool(state.get("pad_occupants", {}).get(pad_id))
-                pad_color = GREEN if active else (80, 95, 115)
-                pygame.draw.circle(
-                    screen,
-                    pad_color,
-                    (pad["x"], pad["y"]),
-                    PRESSURE_PAD_RADIUS,
-                    4,
-                )
-                draw_text(
-                    screen,
-                    small_font,
-                    "ACTIVE" if active else "PRESSURE PAD",
-                    pad_color,
-                    pad["x"],
-                    pad["y"],
-                    center=True,
-                )
 
             for other_id, player in state["players"].items():
                 visual = player_visuals.get(other_id)

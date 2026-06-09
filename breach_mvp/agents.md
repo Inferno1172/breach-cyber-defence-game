@@ -45,6 +45,7 @@ Defenders win when all systems reach 100 health.
 Attackers win when all systems reach 0 health.
 The demo client intentionally exposes only the simple E and X action loop.
 Do not add extra combat or social-deduction actions to the demo surface.
+Pressure pads were removed as unused visual clutter.
 Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
 After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
 Data Center questions focus on Python Basics.
