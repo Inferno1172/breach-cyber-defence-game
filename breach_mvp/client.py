@@ -41,6 +41,7 @@ CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
 IDLE_ANIMATION_FPS = 7
 RUN_ANIMATION_FPS = 12
+FIX_ANIMATION_FPS = 10
 POSITION_SMOOTHING = 18
 SPRITE_ROOT = Path(__file__).resolve().parent / "assets" / "sprites" / "engineer"
 MANUAL_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
@@ -129,17 +130,34 @@ def draw_typing_indicator(surface, font, text, x, y, color, now):
     pygame.draw.rect(surface, color, caret_rect)
 
 
-def load_animation_frames(folder_name, prefix):
-    frames = []
+def load_animation_frames(folder_name, prefix, include_narrow=False):
+    images = []
     folder = SPRITE_ROOT / folder_name
     for path in sorted(folder.glob(f"{prefix}*.png")):
         image = pygame.image.load(str(path)).convert_alpha()
         width, height = image.get_size()
-        if width < 10 or height < 10:
+        if height < 10 or (width < 10 and not include_narrow):
             continue
+        images.append(image)
+
+    if not images:
+        return []
+
+    target_width = max(
+        max(1, int(image.get_width() * (SPRITE_HEIGHT / image.get_height())))
+        for image in images
+    )
+    frames = []
+    for image in images:
+        width, height = image.get_size()
         scale = SPRITE_HEIGHT / height
-        size = (int(width * scale), SPRITE_HEIGHT)
-        frames.append(pygame.transform.smoothscale(image, size))
+        size = (max(1, int(width * scale)), SPRITE_HEIGHT)
+        frame = pygame.transform.smoothscale(image, size)
+        if frame.get_width() < target_width:
+            padded = pygame.Surface((target_width, SPRITE_HEIGHT), pygame.SRCALPHA)
+            padded.blit(frame, ((target_width - frame.get_width()) // 2, 0))
+            frame = padded
+        frames.append(frame)
     return frames
 
 
@@ -147,8 +165,9 @@ def load_player_sprites():
     sprites = {
         "idle": load_animation_frames("idle", "idle"),
         "run": load_animation_frames("run", "run"),
+        "fix": load_animation_frames("fix", "fix", include_narrow=True),
     }
-    if not sprites["idle"] or not sprites["run"]:
+    if not sprites["idle"] or not sprites["run"] or not sprites["fix"]:
         print("Sprite frames missing; falling back to circle players.")
     return sprites
 
@@ -170,6 +189,8 @@ def update_player_visuals(visuals, players, dt, now):
                 "target_y": target_y,
                 "facing": 1,
                 "moving_until": 0,
+                "fixing": False,
+                "fixing_started_at": 0,
             },
         )
         target_dx = target_x - visual["target_x"]
@@ -185,6 +206,15 @@ def update_player_visuals(visuals, players, dt, now):
         visual["y"] += (target_y - visual["y"]) * smoothing
 
 
+def set_player_fixing(visuals, player_id, is_fixing, now):
+    visual = visuals.get(player_id)
+    if not visual:
+        return
+    visual["fixing"] = is_fixing
+    if is_fixing:
+        visual["fixing_started_at"] = now
+
+
 def draw_player(surface, sprites, small_font, player, visual, is_current, now):
     color = tuple(player.get("color", (220, 220, 220)))
     position = (int(visual["x"]), int(visual["y"]))
@@ -193,12 +223,18 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
         or abs(visual["target_x"] - visual["x"]) > 1.0
         or abs(visual["target_y"] - visual["y"]) > 1.0
     )
-    animation = "run" if moving else "idle"
+    fixing = visual.get("fixing", False)
+    animation = "fix" if fixing else ("run" if moving else "idle")
     frames = sprites.get(animation) or sprites.get("idle") or []
 
     if frames:
-        fps = RUN_ANIMATION_FPS if moving else IDLE_ANIMATION_FPS
-        frame = frames[int(now * fps) % len(frames)] if moving else frames[0]
+        if fixing:
+            elapsed = now - visual.get("fixing_started_at", now)
+            frame = frames[int(elapsed * FIX_ANIMATION_FPS) % len(frames)]
+        elif moving:
+            frame = frames[int(now * RUN_ANIMATION_FPS) % len(frames)]
+        else:
+            frame = frames[0]
         if visual["facing"] < 0:
             frame = pygame.transform.flip(frame, True, False)
         rect = frame.get_rect(midbottom=(position[0], position[1] + PLAYER_RADIUS))
@@ -424,11 +460,13 @@ def main():
                     elif popup:
                         popup = None
                         answer = ""
+                        set_player_fixing(player_visuals, player_id, False, now)
                     else:
                         running = False
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
                     popup = None
+                    set_player_fixing(player_visuals, player_id, False, now)
                 elif popup:
                     if event.key == pygame.K_RETURN:
                         if popup.get("kind") == "flag":
@@ -527,6 +565,7 @@ def main():
                     player = state["players"].get(player_id)
                     terminal_id = nearest_terminal(player, state)
                     if terminal_id:
+                        set_player_fixing(player_visuals, player_id, True, now)
                         network.send({"type": "interact", "terminal_id": terminal_id})
                     else:
                         notice = "Move within 80 pixels of a terminal."
@@ -590,6 +629,7 @@ def main():
             elif message_type == "task_opened":
                 popup = message
                 answer = ""
+                set_player_fixing(player_visuals, player_id, True, now)
             elif message_type == "task_result":
                 notice = message["message"]
                 notice_color = GREEN if message["correct"] else RED
@@ -597,6 +637,7 @@ def main():
                 if message["correct"]:
                     popup = None
                     answer = ""
+                    set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "hint":
                 notice = message["message"]
                 notice_color = GREEN
@@ -605,11 +646,13 @@ def main():
                 notice = message["message"]
                 notice_color = RED
                 notice_until = now + 3
+                set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "game_over":
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
                 popup = None
+                set_player_fixing(player_visuals, player_id, False, now)
 
         if screen_name == "game" and not popup and state.get("phase") == "playing":
             keys = pygame.key.get_pressed()
