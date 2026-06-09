@@ -9,13 +9,16 @@ import time
 import pygame
 import websockets
 
+from challenges import generate_handbook
 from config import (
     INTERACTION_RANGE,
+    MEETING_BUTTON,
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
     PLAYER_SPEED,
     PRESSURE_PAD_RADIUS,
     PRESSURE_PADS,
+    RECOVERY_TASK,
     ROLE_COLORS,
     SERVER_PORT,
     TERMINAL_HEIGHT,
@@ -33,12 +36,14 @@ MUTED = (150, 163, 184)
 GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
+ORANGE = (255, 165, 80)
 CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
 IDLE_ANIMATION_FPS = 7
 RUN_ANIMATION_FPS = 12
 POSITION_SMOOTHING = 18
 SPRITE_ROOT = Path(__file__).resolve().parent / "assets" / "sprites" / "engineer"
+MANUAL_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
 
 
 class NetworkClient:
@@ -218,7 +223,7 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
     draw_text(
         surface,
         small_font,
-        player.get("role") or "Choosing role",
+        player.get("life_state") or player.get("specialty") or "Choosing specialty",
         MUTED,
         position[0],
         position[1] - 46,
@@ -243,7 +248,11 @@ def wrapped_lines(font, text, max_width):
     return lines
 
 
-def nearest_terminal(player):
+def task_completed(task):
+    return bool(task.get("completed")) if isinstance(task, dict) else bool(task)
+
+
+def nearest_terminal(player, state):
     if not player:
         return None
     best_id = None
@@ -255,7 +264,48 @@ def nearest_terminal(player):
         if distance < best_distance:
             best_id = terminal_id
             best_distance = distance
+    recovery = state.get("recovery_task", {})
+    if recovery.get("active"):
+        dx = player["x"] - recovery["x"]
+        dy = player["y"] - recovery["y"]
+        distance = (dx * dx + dy * dy) ** 0.5
+        if distance < best_distance:
+            best_id = "recovery_task"
+            best_distance = distance
     return best_id if best_distance <= INTERACTION_RANGE else None
+
+
+def nearest_normal_task(player):
+    if not player:
+        return None
+    best_id = None
+    best_distance = float("inf")
+    for terminal_id in NORMAL_TERMINALS:
+        terminal = TERMINALS[terminal_id]
+        dx = player["x"] - terminal["x"]
+        dy = player["y"] - terminal["y"]
+        distance = (dx * dx + dy * dy) ** 0.5
+        if distance < best_distance:
+            best_id = terminal_id
+            best_distance = distance
+    return best_id if best_distance <= INTERACTION_RANGE else None
+
+
+def nearest_angel(player, players):
+    if not player:
+        return None
+    best_id = None
+    best_distance = float("inf")
+    for other_id, other in players.items():
+        if other_id == player.get("id") or other.get("life_state") != "angel":
+            continue
+        dx = player["x"] - other["x"]
+        dy = player["y"] - other["y"]
+        distance = (dx * dx + dy * dy) ** 0.5
+        if distance < best_distance:
+            best_id = other_id
+            best_distance = distance
+    return best_id if best_distance <= 65 else None
 
 
 def main():
@@ -272,6 +322,7 @@ def main():
     title_font = pygame.font.SysFont("consolas", 36, bold=True)
     font = pygame.font.SysFont("consolas", 20)
     small_font = pygame.font.SysFont("consolas", 15)
+    handbook = generate_handbook()
 
     screen_name = "name"
     name = "Player"
@@ -294,9 +345,17 @@ def main():
         "pad_occupants": {pad_id: [] for pad_id in PRESSURE_PADS},
         "pad_unlock_completed": False,
         "core_unlocked": False,
+        "phase": "lobby",
+        "result": None,
+        "known_fragments": [],
+        "global_progress": 0,
+        "meeting": {"active": False, "votes": {}, "time_remaining": 0},
+        "recovery_task": {"active": False, "holder": None},
+        "bodies": {},
     }
     popup = None
     answer = ""
+    manual_open = False
     notice = f"Connecting to {uri}..."
     notice_color = MUTED
     notice_until = 0
@@ -312,9 +371,14 @@ def main():
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+            elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if MANUAL_BUTTON_RECT.collidepoint(event.pos):
+                    manual_open = not manual_open
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
-                    if popup:
+                    if manual_open:
+                        manual_open = False
+                    elif popup:
                         popup = None
                         answer = ""
                     else:
@@ -324,13 +388,28 @@ def main():
                     popup = None
                 elif popup:
                     if event.key == pygame.K_RETURN:
-                        network.send(
-                            {
-                                "type": "submit_answer",
-                                "terminal_id": popup["terminal_id"],
-                                "answer": answer,
-                            }
-                        )
+                        if popup.get("kind") == "flag":
+                            network.send({"type": "submit_flag", "flag": answer})
+                        else:
+                            network.send(
+                                {
+                                    "type": "submit_answer",
+                                    "terminal_id": popup["terminal_id"],
+                                    "answer": answer,
+                                }
+                            )
+                    elif event.key in (pygame.K_1, pygame.K_2, pygame.K_3, pygame.K_4):
+                        index = event.key - pygame.K_1
+                        options = popup.get("options", [])
+                        if index < len(options):
+                            answer = chr(ord("a") + index)
+                            network.send(
+                                {
+                                    "type": "submit_answer",
+                                    "terminal_id": popup["terminal_id"],
+                                    "answer": answer,
+                                }
+                            )
                     elif event.key == pygame.K_BACKSPACE:
                         answer = answer[:-1]
                     elif event.unicode.isprintable() and len(answer) < 60:
@@ -379,15 +458,53 @@ def main():
                             "difficulty": difficulties[event.key],
                         }
                     )
+                elif screen_name == "game" and event.key == pygame.K_F1:
+                    manual_open = not manual_open
+                elif screen_name == "game" and state.get("phase") == "meeting":
+                    if event.key == pygame.K_0:
+                        network.send({"type": "meeting_vote", "target_id": "skip"})
+                    elif pygame.K_1 <= event.key <= pygame.K_9:
+                        voters = [
+                            p
+                            for p in state["players"].values()
+                            if p.get("life_state") == "alive"
+                            and p.get("social_role") in ("crewmate", "impostor")
+                        ]
+                        index = event.key - pygame.K_1
+                        if index < len(voters):
+                            network.send(
+                                {"type": "meeting_vote", "target_id": voters[index]["id"]}
+                            )
                 elif screen_name == "game" and event.key == pygame.K_e:
                     player = state["players"].get(player_id)
-                    terminal_id = nearest_terminal(player)
+                    terminal_id = nearest_terminal(player, state)
                     if terminal_id:
                         network.send({"type": "interact", "terminal_id": terminal_id})
                     else:
                         notice = "Move within 80 pixels of a terminal."
                         notice_color = YELLOW
                         notice_until = now + 2
+                elif screen_name == "game" and event.key == pygame.K_k:
+                    network.send({"type": "kill"})
+                elif screen_name == "game" and event.key == pygame.K_x:
+                    player = state["players"].get(player_id)
+                    terminal_id = nearest_normal_task(player)
+                    if terminal_id:
+                        network.send({"type": "sabotage_task", "terminal_id": terminal_id})
+                elif screen_name == "game" and event.key == pygame.K_m:
+                    network.send({"type": "call_meeting", "reason": "emergency"})
+                elif screen_name == "game" and event.key == pygame.K_b:
+                    network.send({"type": "call_meeting", "reason": "body"})
+                elif screen_name == "game" and event.key == pygame.K_v:
+                    player = state["players"].get(player_id)
+                    network.send(
+                        {
+                            "type": "revive",
+                            "target_id": nearest_angel(player, state["players"]),
+                        }
+                    )
+                elif screen_name == "game" and event.key == pygame.K_h:
+                    network.send({"type": "angel_hint"})
 
         while True:
             try:
@@ -409,13 +526,14 @@ def main():
                 player_id = message["player_id"]
             elif message_type == "state_update":
                 state = message["state"]
-                if state["status"] == "playing":
+                phase = state.get("phase", state["status"])
+                if phase in ("playing", "meeting"):
                     screen_name = "game"
-                elif state["status"] == "vote_results":
+                elif phase == "vote_results":
                     screen_name = "vote_results"
-                elif state["status"] == "voting":
+                elif phase == "voting":
                     screen_name = "vote"
-                elif state["status"] == "lobby" and screen_name in (
+                elif phase == "lobby" and screen_name in (
                     "game",
                     "vote",
                     "vote_results",
@@ -431,15 +549,21 @@ def main():
                 if message["correct"]:
                     popup = None
                     answer = ""
+            elif message_type == "hint":
+                notice = message["message"]
+                notice_color = GREEN
+                notice_until = now + 5
             elif message_type == "error":
                 notice = message["message"]
                 notice_color = RED
                 notice_until = now + 3
             elif message_type == "game_over":
-                state["status"] = message["result"]
+                state["result"] = message["result"]
+                state["phase"] = "game_over"
+                state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
                 popup = None
 
-        if screen_name == "game" and not popup and state["status"] == "playing":
+        if screen_name == "game" and not popup and state.get("phase") in ("playing", "meeting"):
             keys = pygame.key.get_pressed()
             dx = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (
                 keys[pygame.K_a] or keys[pygame.K_LEFT]
@@ -706,7 +830,12 @@ def main():
 
         else:
             pygame.draw.rect(screen, PANEL, (0, 0, WINDOW_WIDTH, 82))
-            draw_text(screen, font, f"Players: {len(state['players'])}", TEXT, 20, 16)
+            me = state["players"].get(player_id, {})
+            role_text = me.get("social_role", "?").upper() or "?"
+            life_text = me.get("life_state", "?").upper()
+            draw_text(screen, small_font, f"Role: {role_text}", TEXT, 20, 10)
+            draw_text(screen, small_font, f"Status: {life_text}", TEXT, 20, 30)
+            draw_text(screen, small_font, f"Specialty: {me.get('specialty') or selected_role}", MUTED, 20, 50)
             draw_text(screen, font, f"Time: {state['timer']:03d}", TEXT, 210, 16)
             breach_color = RED if state["breach_meter"] >= 70 else YELLOW
             draw_text(
@@ -718,13 +847,21 @@ def main():
                 16,
             )
             completed = sum(
-                bool(state["tasks"].get(terminal_id))
+                task_completed(state["tasks"].get(terminal_id, {}))
                 for terminal_id in NORMAL_TERMINALS
             )
-            draw_text(screen, font, f"Tasks: {completed}/3", TEXT, 590, 16)
+            progress = int(state.get("global_progress", 0) * 100)
+            draw_text(screen, font, f"Progress: {progress}%", TEXT, 560, 16)
             difficulty = state.get("selected_difficulty") or "?"
-            draw_text(screen, font, f"Mode: {difficulty.upper()}", TEXT, 725, 16)
-            draw_text(screen, small_font, "Move: WASD/arrows   Interact: E", MUTED, 20, 52)
+            draw_text(screen, font, f"Mode: {difficulty.upper()}", TEXT, 755, 16)
+            draw_text(
+                screen,
+                small_font,
+                "E task/flag  K kill  X sabotage  M meeting  B report  V revive  H hint  F1 manual",
+                MUTED,
+                210,
+                52,
+            )
 
             for x in range(0, WINDOW_WIDTH, 50):
                 pygame.draw.line(screen, (20, 28, 42), (x, 82), (x, WINDOW_HEIGHT))
@@ -732,10 +869,13 @@ def main():
                 pygame.draw.line(screen, (20, 28, 42), (0, y), (WINDOW_WIDTH, y))
 
             for terminal_id, terminal in TERMINALS.items():
-                complete = state["tasks"].get(terminal_id, False)
+                task = state["tasks"].get(terminal_id, {})
+                complete = task_completed(task)
                 is_core = terminal_id == "terminal_core"
                 locked = is_core and not state.get("core_unlocked", False)
-                color = GREEN if complete else (MUTED if locked else terminal["color"])
+                cooling = isinstance(task, dict) and task.get("cooldown_remaining", 0) > 0
+                sabotaged = isinstance(task, dict) and task.get("sabotaged")
+                color = GREEN if complete else (RED if sabotaged else (MUTED if locked else terminal["color"]))
                 rect = pygame.Rect(0, 0, TERMINAL_WIDTH, TERMINAL_HEIGHT)
                 rect.center = (terminal["x"], terminal["y"])
                 pygame.draw.rect(screen, (28, 39, 56), rect, border_radius=5)
@@ -751,10 +891,14 @@ def main():
                 )
                 if complete:
                     terminal_status = "COMPLETE"
-                elif locked:
-                    terminal_status = "LOCKED"
+                elif is_core:
+                    terminal_status = "Submit Flag" if state.get("core_unlocked") else "Need fragments"
+                elif cooling:
+                    terminal_status = f"Cooldown {task.get('cooldown_remaining')}s"
+                elif sabotaged:
+                    terminal_status = f"SABOTAGED {task.get('difficulty', '').upper()}"
                 else:
-                    terminal_status = "Press E nearby"
+                    terminal_status = f"{task.get('difficulty', difficulty).upper()} task"
                 draw_text(
                     screen,
                     small_font,
@@ -764,6 +908,22 @@ def main():
                     rect.y + 47,
                     center=True,
                 )
+
+            recovery = state.get("recovery_task", {})
+            if recovery.get("active"):
+                rect = pygame.Rect(0, 0, TERMINAL_WIDTH, TERMINAL_HEIGHT)
+                rect.center = (recovery["x"], recovery["y"])
+                pygame.draw.rect(screen, (45, 34, 24), rect, border_radius=5)
+                pygame.draw.rect(screen, ORANGE, rect, 3, 5)
+                draw_text(screen, small_font, "Recovery Task", TEXT, rect.centerx, rect.y + 18, center=True)
+                draw_text(screen, small_font, "Beacon reward", ORANGE, rect.centerx, rect.y + 47, center=True)
+
+            pygame.draw.circle(screen, (70, 90, 120), (MEETING_BUTTON["x"], MEETING_BUTTON["y"]), 36, 4)
+            draw_text(screen, small_font, "MEETING", YELLOW, MEETING_BUTTON["x"], MEETING_BUTTON["y"], center=True)
+
+            for body in state.get("bodies", {}).values():
+                pygame.draw.circle(screen, RED, (int(body["x"]), int(body["y"])), 13)
+                draw_text(screen, small_font, "BODY", RED, int(body["x"]), int(body["y"]) - 24, center=True)
 
             for pad_id, pad in PRESSURE_PADS.items():
                 active = bool(state.get("pad_occupants", {}).get(pad_id))
@@ -785,15 +945,8 @@ def main():
                     center=True,
                 )
 
-            unlock_text = (
-                "Core Server Unlocked"
-                if state.get("core_unlocked")
-                else "Core Server Locked"
-            )
-            if state.get("pad_unlock_completed") and not state.get("core_unlocked"):
-                unlock_text += " - complete all 3 terminals"
-            elif completed == 3 and not state.get("pad_unlock_completed"):
-                unlock_text += " - activate both pressure pads"
+            fragments = " ".join(state.get("known_fragments", [])) or "No fragments"
+            unlock_text = f"Fragments: {fragments}"
             draw_text(
                 screen,
                 small_font,
@@ -817,17 +970,62 @@ def main():
                     )
 
             player = state["players"].get(player_id)
-            close_terminal = nearest_terminal(player)
-            if close_terminal and not state["tasks"].get(close_terminal):
+            close_terminal = nearest_terminal(player, state)
+            if close_terminal:
                 draw_text(
                     screen,
                     font,
-                    "Press E to access terminal",
+                    "Press E to interact",
                     YELLOW,
                     WINDOW_WIDTH // 2,
                     650,
                     center=True,
                 )
+
+            if state.get("phase") == "meeting":
+                overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+                overlay.fill((0, 0, 0, 180))
+                screen.blit(overlay, (0, 0))
+                box = pygame.Rect(170, 105, 660, 500)
+                pygame.draw.rect(screen, PANEL, box, border_radius=8)
+                pygame.draw.rect(screen, YELLOW, box, 3, 8)
+                meeting = state.get("meeting", {})
+                draw_text(screen, title_font, "MEETING", TEXT, WINDOW_WIDTH // 2, 145, center=True)
+                draw_text(
+                    screen,
+                    font,
+                    f"{meeting.get('reason', 'meeting')} - {meeting.get('time_remaining', 0)}s",
+                    MUTED,
+                    WINDOW_WIDTH // 2,
+                    190,
+                    center=True,
+                )
+                voters = [
+                    p
+                    for p in state["players"].values()
+                    if p.get("life_state") == "alive"
+                    and p.get("social_role") in ("crewmate", "impostor")
+                ]
+                votes = meeting.get("votes", {})
+                for index, voter in enumerate(voters, start=1):
+                    vote_target = votes.get(voter["id"], "")
+                    if vote_target == "skip":
+                        vote_label = "skip"
+                    elif vote_target in state["players"]:
+                        vote_label = state["players"][vote_target]["name"]
+                    else:
+                        vote_label = "waiting"
+                    y = 235 + (index - 1) * 45
+                    draw_text(
+                        screen,
+                        font,
+                        f"{index}. {voter['name']} ({voter.get('life_state')})",
+                        TEXT,
+                        225,
+                        y,
+                    )
+                    draw_text(screen, small_font, f"vote: {vote_label}", MUTED, 560, y + 4)
+                draw_text(screen, font, "Press 1-9 to vote, 0 to skip", YELLOW, WINDOW_WIDTH // 2, 555, center=True)
 
             if popup:
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -841,6 +1039,19 @@ def main():
                 for line in wrapped_lines(font, popup["question"], 610):
                     draw_text(screen, font, line, TEXT, 195, y)
                     y += 28
+                options = popup.get("options", [])
+                for index, option in enumerate(options, start=1):
+                    option_y = y + 8 + (index - 1) * 25
+                    draw_text(
+                        screen,
+                        small_font,
+                        f"{index}. {option}",
+                        TEXT,
+                        215,
+                        option_y,
+                    )
+                if options:
+                    y += 30 + len(options) * 25
                 if popup.get("role_bonus"):
                     draw_text(
                         screen,
@@ -867,11 +1078,20 @@ def main():
                         195,
                         y + 15,
                     )
+                input_label = "Final flag" if popup.get("kind") == "flag" else "Answer"
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)
+                draw_text(screen, small_font, f"{input_label}:", MUTED, 205, 421)
                 draw_text(screen, font, answer, TEXT, 210, 452)
                 draw_typing_indicator(screen, font, answer, 210, 452, TEXT, now)
-                draw_text(screen, small_font, "Enter: submit   Esc: close", MUTED, 195, 505)
+                draw_text(
+                    screen,
+                    small_font,
+                    "1-4: choose MCQ   Enter: submit   Esc: close",
+                    MUTED,
+                    195,
+                    505,
+                )
 
             if state["status"] in ("win", "loss"):
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -896,6 +1116,41 @@ def main():
                     350,
                     center=True,
                 )
+
+        pygame.draw.rect(screen, PANEL, MANUAL_BUTTON_RECT, border_radius=5)
+        pygame.draw.rect(screen, (80, 120, 175), MANUAL_BUTTON_RECT, 2, 5)
+        draw_text(
+            screen,
+            small_font,
+            "Manual (F1)",
+            TEXT,
+            MANUAL_BUTTON_RECT.centerx,
+            MANUAL_BUTTON_RECT.centery,
+            center=True,
+        )
+
+        if manual_open:
+            overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+            overlay.fill((0, 0, 0, 190))
+            screen.blit(overlay, (0, 0))
+            box = pygame.Rect(110, 75, 780, 560)
+            pygame.draw.rect(screen, PANEL, box, border_radius=8)
+            pygame.draw.rect(screen, (80, 120, 175), box, 3, 8)
+            draw_text(screen, title_font, "Cyber Handbook", TEXT, WINDOW_WIDTH // 2, 110, center=True)
+            y = 155
+            for category, entries in handbook.items():
+                draw_text(screen, font, category, YELLOW, 145, y)
+                y += 28
+                for entry in entries[:3]:
+                    line = f"{entry['difficulty'].upper()} - {entry['title']}: {entry['explanation']}"
+                    for wrapped in wrapped_lines(small_font, line, 700):
+                        draw_text(screen, small_font, wrapped, TEXT, 165, y)
+                        y += 19
+                    y += 4
+                y += 8
+                if y > 590:
+                    break
+            draw_text(screen, small_font, "Esc or F1 to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
 
         if notice and (notice_until == 0 or now < notice_until):
             rendered_width = small_font.size(notice)[0]
