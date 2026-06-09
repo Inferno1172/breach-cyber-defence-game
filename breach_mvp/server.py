@@ -237,6 +237,7 @@ def serialize_player(player, viewer_id):
         "ready": player.get("ready", False),
         "joined": player.get("joined", False),
         "difficulty_vote": player.get("difficulty_vote", ""),
+        "activity": player.get("activity", ""),
     }
     if is_self:
         serialized.update(
@@ -346,6 +347,10 @@ def begin_voting_if_ready():
             player["difficulty_vote"] = ""
 
 
+def set_player_activity(player, activity):
+    player["activity"] = activity
+
+
 def start_game_if_voted():
     global game_status, selected_difficulty, vote_result_started_at
     global vote_result_tied, vote_result_tied_options
@@ -434,6 +439,7 @@ def reset_state():
         player["life_state"] = "lobby"
         player["alive"] = False
         player["has_revive_beacon"] = False
+        player["activity"] = ""
 
 
 def player_can_attempt_task(player):
@@ -632,6 +638,7 @@ async def handle_message(websocket, player_id, message):
             if not terminal_in_range(player, "terminal_core"):
                 await send_error(websocket, "Move closer to the Exit Gate.")
                 return
+            set_player_activity(player, "fixing")
             await send(
                 websocket,
                 {
@@ -653,6 +660,7 @@ async def handle_message(websocket, player_id, message):
             if player.get("life_state") != "alive":
                 await send_error(websocket, "Only living players can recover a beacon.")
                 return
+            set_player_activity(player, "fixing")
             await send(
                 websocket,
                 {
@@ -686,6 +694,7 @@ async def handle_message(websocket, player_id, message):
 
         challenge = get_challenge(terminal_id, task["difficulty"])
         role_bonus = bool(challenge["role"] and player["specialty"] == challenge["role"])
+        set_player_activity(player, "fixing")
         await send(
             websocket,
             {
@@ -705,6 +714,7 @@ async def handle_message(websocket, player_id, message):
     elif message_type == "submit_answer":
         terminal_id = message.get("terminal_id")
         answer = message.get("answer", "")
+        set_player_activity(player, "")
         if terminal_id == "recovery_task":
             if not recovery_task["active"] or not recovery_in_range(player):
                 await send_error(websocket, "Recovery task is no longer available.")
@@ -784,6 +794,7 @@ async def handle_message(websocket, player_id, message):
     elif message_type == "submit_flag":
         if game_status != "playing":
             return
+        set_player_activity(player, "")
         if not player_contributes_progress(player):
             await send_error(websocket, "Only living crewmates can submit the final flag.")
             return
@@ -812,6 +823,9 @@ async def handle_message(websocket, player_id, message):
         kill_player(target)
         player["last_kill_at"] = now()
         check_win_loss()
+
+    elif message_type == "cancel_interaction":
+        set_player_activity(player, "")
 
     elif message_type == "sabotage_task":
         if game_status != "playing" or player.get("social_role") != "impostor" or player.get("life_state") != "alive":
@@ -906,6 +920,7 @@ async def connection_handler(websocket):
         "has_revive_beacon": False,
         "last_kill_at": 0,
         "last_sabotage_at": 0,
+        "activity": "",
     }
     clients[player_id] = websocket
     await send(websocket, {"type": "welcome", "player_id": player_id})

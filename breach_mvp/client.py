@@ -185,6 +185,11 @@ def update_player_visuals(visuals, players, dt, now):
 
         visual["target_x"] = target_x
         visual["target_y"] = target_y
+        server_fixing = player.get("activity") == "fixing"
+        if server_fixing != visual.get("fixing", False):
+            visual["fixing"] = server_fixing
+            if server_fixing:
+                visual["fixing_started_at"] = now
         visual["x"] += (target_x - visual["x"]) * smoothing
         visual["y"] += (target_y - visual["y"]) * smoothing
 
@@ -441,6 +446,7 @@ def main():
                     elif manual_open:
                         manual_open = False
                     elif popup:
+                        network.send({"type": "cancel_interaction"})
                         set_player_fixing(player_visuals, player_id, False, now)
                         popup = None
                         answer = ""
