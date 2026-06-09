@@ -130,34 +130,17 @@ def draw_typing_indicator(surface, font, text, x, y, color, now):
     pygame.draw.rect(surface, color, caret_rect)
 
 
-def load_animation_frames(folder_name, prefix, include_narrow=False):
-    images = []
+def load_animation_frames(folder_name, prefix):
+    frames = []
     folder = SPRITE_ROOT / folder_name
     for path in sorted(folder.glob(f"{prefix}*.png")):
         image = pygame.image.load(str(path)).convert_alpha()
         width, height = image.get_size()
-        if height < 10 or (width < 10 and not include_narrow):
+        if width < 10 or height < 10:
             continue
-        images.append(image)
-
-    if not images:
-        return []
-
-    target_width = max(
-        max(1, int(image.get_width() * (SPRITE_HEIGHT / image.get_height())))
-        for image in images
-    )
-    frames = []
-    for image in images:
-        width, height = image.get_size()
         scale = SPRITE_HEIGHT / height
-        size = (max(1, int(width * scale)), SPRITE_HEIGHT)
-        frame = pygame.transform.smoothscale(image, size)
-        if frame.get_width() < target_width:
-            padded = pygame.Surface((target_width, SPRITE_HEIGHT), pygame.SRCALPHA)
-            padded.blit(frame, ((target_width - frame.get_width()) // 2, 0))
-            frame = padded
-        frames.append(frame)
+        size = (int(width * scale), SPRITE_HEIGHT)
+        frames.append(pygame.transform.smoothscale(image, size))
     return frames
 
 
@@ -165,7 +148,7 @@ def load_player_sprites():
     sprites = {
         "idle": load_animation_frames("idle", "idle"),
         "run": load_animation_frames("run", "run"),
-        "fix": load_animation_frames("fix", "fix", include_narrow=True),
+        "fix": load_animation_frames("fix", "fix"),
     }
     if not sprites["idle"] or not sprites["run"] or not sprites["fix"]:
         print("Sprite frames missing; falling back to circle players.")
@@ -460,13 +443,11 @@ def main():
                     elif popup:
                         popup = None
                         answer = ""
-                        set_player_fixing(player_visuals, player_id, False, now)
                     else:
                         running = False
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
                     popup = None
-                    set_player_fixing(player_visuals, player_id, False, now)
                 elif popup:
                     if event.key == pygame.K_RETURN:
                         if popup.get("kind") == "flag":
@@ -565,7 +546,6 @@ def main():
                     player = state["players"].get(player_id)
                     terminal_id = nearest_terminal(player, state)
                     if terminal_id:
-                        set_player_fixing(player_visuals, player_id, True, now)
                         network.send({"type": "interact", "terminal_id": terminal_id})
                     else:
                         notice = "Move within 80 pixels of a terminal."
@@ -629,7 +609,6 @@ def main():
             elif message_type == "task_opened":
                 popup = message
                 answer = ""
-                set_player_fixing(player_visuals, player_id, True, now)
             elif message_type == "task_result":
                 notice = message["message"]
                 notice_color = GREEN if message["correct"] else RED
@@ -637,7 +616,6 @@ def main():
                 if message["correct"]:
                     popup = None
                     answer = ""
-                    set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "hint":
                 notice = message["message"]
                 notice_color = GREEN
@@ -646,13 +624,11 @@ def main():
                 notice = message["message"]
                 notice_color = RED
                 notice_until = now + 3
-                set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "game_over":
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
                 popup = None
-                set_player_fixing(player_visuals, player_id, False, now)
 
         if screen_name == "game" and not popup and state.get("phase") == "playing":
             keys = pygame.key.get_pressed()
