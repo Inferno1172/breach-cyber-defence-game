@@ -1,12 +1,14 @@
 import asyncio
 import json
 import math
+import random
 import time
 import uuid
 
-from challenges import CHALLENGES
+from challenges import CHALLENGES, get_challenge
 from config import (
     BROADCAST_HZ,
+    DIFFICULTIES,
     GAME_DURATION_SECONDS,
     INTERACTION_RANGE,
     MAX_X,
@@ -31,6 +33,11 @@ breach_meter = 0
 game_started_at = None
 game_status = "lobby"
 pad_unlock_completed = False
+selected_difficulty = None
+vote_result_started_at = None
+vote_result_seconds = 3
+vote_result_tied = False
+vote_result_tied_options = []
 
 
 def current_timer():
@@ -73,6 +80,11 @@ def update_pressure_pads():
 
 def public_state():
     occupants = update_pressure_pads() if game_status == "playing" else pad_state()
+    difficulty_votes = {difficulty: 0 for difficulty in DIFFICULTIES}
+    for player in players.values():
+        vote = player.get("difficulty_vote")
+        if vote in difficulty_votes:
+            difficulty_votes[vote] += 1
     return {
         "players": players,
         "tasks": tasks,
@@ -80,6 +92,12 @@ def public_state():
         "breach_meter": breach_meter,
         "status": game_status,
         "minimum_players": MIN_PLAYERS,
+        "difficulties": DIFFICULTIES,
+        "difficulty_votes": difficulty_votes,
+        "selected_difficulty": selected_difficulty,
+        "vote_result_seconds": vote_result_seconds,
+        "vote_result_tied": vote_result_tied,
+        "vote_result_tied_options": vote_result_tied_options,
         "pad_occupants": occupants,
         "pad_unlock_completed": pad_unlock_completed,
         "core_unlocked": core_unlocked(),
@@ -102,8 +120,8 @@ def terminal_in_range(player, terminal_id):
     return math.hypot(player["x"] - terminal["x"], player["y"] - terminal["y"]) <= INTERACTION_RANGE
 
 
-def start_game_if_ready():
-    global game_started_at, game_status
+def begin_voting_if_ready():
+    global game_status
     eligible = [
         player
         for player in players.values()
@@ -115,22 +133,66 @@ def start_game_if_ready():
         and len(eligible) == len(players)
         and all(player["ready"] for player in eligible)
     ):
+        game_status = "voting"
+        for player in players.values():
+            player["difficulty_vote"] = ""
+
+
+def start_game_if_voted():
+    global game_status, selected_difficulty, vote_result_started_at
+    global vote_result_tied, vote_result_tied_options
+    if game_status != "voting":
+        return
+    if len(players) < MIN_PLAYERS:
+        game_status = "lobby"
+        for player in players.values():
+            player["ready"] = False
+            player["difficulty_vote"] = ""
+        return
+    votes = [player.get("difficulty_vote", "") for player in players.values()]
+    if not votes or any(vote not in DIFFICULTIES for vote in votes):
+        return
+    counts = {difficulty: votes.count(difficulty) for difficulty in DIFFICULTIES}
+    highest_count = max(counts.values())
+    winners = [
+        difficulty
+        for difficulty, count in counts.items()
+        if count == highest_count
+    ]
+    vote_result_tied = len(winners) > 1
+    vote_result_tied_options = winners
+    selected_difficulty = random.choice(winners)
+    vote_result_started_at = time.monotonic()
+    game_status = "vote_results"
+
+
+def start_game_after_vote_results():
+    global game_started_at, game_status
+    if game_status != "vote_results" or vote_result_started_at is None:
+        return
+    if time.monotonic() - vote_result_started_at >= vote_result_seconds:
         game_status = "playing"
         game_started_at = time.monotonic()
 
 
 def reset_state():
-    global breach_meter, game_started_at, game_status, pad_unlock_completed
+    global breach_meter, game_started_at, game_status, pad_unlock_completed, selected_difficulty
+    global vote_result_started_at, vote_result_tied, vote_result_tied_options
     breach_meter = 0
     game_started_at = None
     game_status = "lobby"
     pad_unlock_completed = False
+    selected_difficulty = None
+    vote_result_started_at = None
+    vote_result_tied = False
+    vote_result_tied_options = []
     for terminal_id in tasks:
         tasks[terminal_id] = False
     for index, player in enumerate(players.values()):
         player["x"] = 100 + (index % 6) * 45
         player["y"] = 600
         player["ready"] = False
+        player["difficulty_vote"] = ""
 
 
 async def handle_message(websocket, player_id, message):
@@ -146,7 +208,7 @@ async def handle_message(websocket, player_id, message):
         name = str(message.get("name", "Player")).strip()[:20]
         player["name"] = name or "Player"
         player["joined"] = True
-        start_game_if_ready()
+        begin_voting_if_ready()
 
     elif message_type == "select_role":
         if game_status != "lobby":
@@ -159,7 +221,8 @@ async def handle_message(websocket, player_id, message):
         player["role"] = role
         player["color"] = ROLE_COLORS[role]
         player["ready"] = False
-        start_game_if_ready()
+        player["difficulty_vote"] = ""
+        begin_voting_if_ready()
 
     elif message_type == "ready":
         if game_status != "lobby":
@@ -168,7 +231,18 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Enter a name and choose a role first.")
             return
         player["ready"] = bool(message.get("ready", True))
-        start_game_if_ready()
+        begin_voting_if_ready()
+
+    elif message_type == "difficulty_vote":
+        if game_status != "voting":
+            await send_error(websocket, "Difficulty voting is not active.")
+            return
+        difficulty = str(message.get("difficulty", "")).lower()
+        if difficulty not in DIFFICULTIES:
+            await send_error(websocket, "Unknown difficulty.")
+            return
+        player["difficulty_vote"] = difficulty
+        start_game_if_voted()
 
     elif message_type == "move":
         if game_status != "playing":
@@ -204,7 +278,7 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Move closer to the terminal.")
             return
 
-        challenge = CHALLENGES[terminal_id]
+        challenge = get_challenge(terminal_id, selected_difficulty)
         role_bonus = bool(challenge["role"] and player["role"] == challenge["role"])
         await send(
             websocket,
@@ -233,7 +307,7 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "You moved too far from the terminal.")
             return
 
-        challenge = CHALLENGES[terminal_id]
+        challenge = get_challenge(terminal_id, selected_difficulty)
         expected = challenge["answer"].strip().casefold()
         answer = str(message.get("answer", "")).strip().casefold()
         correct = answer == expected
@@ -277,6 +351,7 @@ async def connection_handler(websocket):
         "color": (220, 220, 220),
         "ready": False,
         "joined": False,
+        "difficulty_vote": "",
     }
     clients[player_id] = websocket
     await send(websocket, {"type": "welcome", "player_id": player_id})
@@ -295,7 +370,8 @@ async def connection_handler(websocket):
     finally:
         clients.pop(player_id, None)
         players.pop(player_id, None)
-        start_game_if_ready()
+        begin_voting_if_ready()
+        start_game_if_voted()
         print(f"Player {player_id} disconnected")
 
 
@@ -305,6 +381,7 @@ async def broadcast_loop():
     while True:
         state = public_state()
         result = None
+        start_game_after_vote_results()
         if game_status == "playing":
             if tasks["terminal_core"]:
                 game_status = "win"

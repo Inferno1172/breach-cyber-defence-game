@@ -30,6 +30,7 @@ MUTED = (150, 163, 184)
 GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
+CARET_BLINK_SECONDS = 0.45
 
 
 class NetworkClient:
@@ -101,6 +102,19 @@ def draw_text(surface, font, text, color, x, y, center=False):
     surface.blit(rendered, rect)
 
 
+def draw_typing_indicator(surface, font, text, x, y, color, now):
+    if int(now / CARET_BLINK_SECONDS) % 2:
+        return
+    text_width = font.size(text)[0]
+    caret_rect = pygame.Rect(
+        x + text_width + 3,
+        y + 2,
+        2,
+        font.get_height() - 4,
+    )
+    pygame.draw.rect(surface, color, caret_rect)
+
+
 def wrapped_lines(font, text, max_width):
     words = text.split()
     lines = []
@@ -159,6 +173,12 @@ def main():
         "breach_meter": 0,
         "status": "lobby",
         "minimum_players": 2,
+        "difficulties": ("easy", "medium", "hard"),
+        "difficulty_votes": {"easy": 0, "medium": 0, "hard": 0},
+        "selected_difficulty": None,
+        "vote_result_seconds": 3,
+        "vote_result_tied": False,
+        "vote_result_tied_options": [],
         "pad_occupants": {pad_id: [] for pad_id in PRESSURE_PADS},
         "pad_unlock_completed": False,
         "core_unlocked": False,
@@ -227,6 +247,22 @@ def main():
                     network.send(
                         {"type": "ready", "ready": not player.get("ready", False)}
                     )
+                elif screen_name == "vote" and event.key in (
+                    pygame.K_1,
+                    pygame.K_2,
+                    pygame.K_3,
+                ):
+                    difficulties = {
+                        pygame.K_1: "easy",
+                        pygame.K_2: "medium",
+                        pygame.K_3: "hard",
+                    }
+                    network.send(
+                        {
+                            "type": "difficulty_vote",
+                            "difficulty": difficulties[event.key],
+                        }
+                    )
                 elif screen_name == "game" and event.key == pygame.K_e:
                     player = state["players"].get(player_id)
                     terminal_id = nearest_terminal(player)
@@ -259,7 +295,15 @@ def main():
                 state = message["state"]
                 if state["status"] == "playing":
                     screen_name = "game"
-                elif state["status"] == "lobby" and screen_name == "game":
+                elif state["status"] == "vote_results":
+                    screen_name = "vote_results"
+                elif state["status"] == "voting":
+                    screen_name = "vote"
+                elif state["status"] == "lobby" and screen_name in (
+                    "game",
+                    "vote",
+                    "vote_results",
+                ):
                     screen_name = "lobby"
             elif message_type == "task_opened":
                 popup = message
@@ -318,6 +362,7 @@ def main():
             pygame.draw.rect(screen, PANEL, (300, 345, 400, 48), border_radius=5)
             pygame.draw.rect(screen, (75, 100, 140), (300, 345, 400, 48), 2, 5)
             draw_text(screen, font, name or "", TEXT, 315, 357)
+            draw_typing_indicator(screen, font, name or "", 315, 357, TEXT, now)
             prompt = "Press Enter to continue" if connected else "Waiting for server..."
             draw_text(
                 screen, font, prompt, MUTED, WINDOW_WIDTH // 2, 440, center=True
@@ -411,6 +456,137 @@ def main():
                 center=True,
             )
 
+        elif screen_name == "vote":
+            draw_text(
+                screen,
+                title_font,
+                "Vote Difficulty",
+                TEXT,
+                WINDOW_WIDTH // 2,
+                115,
+                center=True,
+            )
+            draw_text(
+                screen,
+                font,
+                "Everyone is ready. Choose the question difficulty.",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                160,
+                center=True,
+            )
+            vote_options = [
+                ("easy", "EASY", "Simple fundamentals"),
+                ("medium", "MEDIUM", "Slightly trickier prompts"),
+                ("hard", "HARD", "More demanding incident clues"),
+            ]
+            own_vote = state["players"].get(player_id, {}).get("difficulty_vote", "")
+            for index, (difficulty, label, description) in enumerate(vote_options, start=1):
+                y = 240 + (index - 1) * 85
+                vote_count = state.get("difficulty_votes", {}).get(difficulty, 0)
+                selected = own_vote == difficulty
+                color = GREEN if selected else (80, 120, 175)
+                pygame.draw.rect(screen, PANEL, (230, y, 540, 62), border_radius=6)
+                pygame.draw.rect(screen, color, (230, y, 540, 62), 3, 6)
+                draw_text(screen, font, f"{index}  {label}", TEXT, 260, y + 12)
+                draw_text(screen, small_font, description, MUTED, 260, y + 38)
+                draw_text(
+                    screen,
+                    font,
+                    f"{vote_count}",
+                    color,
+                    720,
+                    y + 20,
+                    center=True,
+                )
+            voted = sum(1 for player in state["players"].values() if player.get("difficulty_vote"))
+            total = len(state["players"])
+            prompt = (
+                f"Your vote: {own_vote.upper()}"
+                if own_vote
+                else "Press 1, 2, or 3 to vote"
+            )
+            draw_text(
+                screen,
+                font,
+                prompt,
+                GREEN if own_vote else TEXT,
+                WINDOW_WIDTH // 2,
+                555,
+                center=True,
+            )
+            draw_text(
+                screen,
+                small_font,
+                f"Votes received: {voted}/{total}",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                590,
+                center=True,
+            )
+            draw_text(
+                screen,
+                small_font,
+                "If tied, the server randomly chooses from the tied options.",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                625,
+                center=True,
+            )
+
+        elif screen_name == "vote_results":
+            draw_text(
+                screen,
+                title_font,
+                "Vote Results",
+                TEXT,
+                WINDOW_WIDTH // 2,
+                120,
+                center=True,
+            )
+            vote_options = [
+                ("easy", "EASY"),
+                ("medium", "MEDIUM"),
+                ("hard", "HARD"),
+            ]
+            for index, (difficulty, label) in enumerate(vote_options):
+                y = 220 + index * 72
+                votes = state.get("difficulty_votes", {}).get(difficulty, 0)
+                selected = state.get("selected_difficulty") == difficulty
+                color = GREEN if selected else (80, 120, 175)
+                pygame.draw.rect(screen, PANEL, (280, y, 440, 50), border_radius=5)
+                pygame.draw.rect(screen, color, (280, y, 440, 50), 3, 5)
+                draw_text(screen, font, label, TEXT, 310, y + 13)
+                draw_text(screen, font, f"{votes} vote(s)", color, 590, y + 13)
+
+            selected = (state.get("selected_difficulty") or "").upper()
+            if state.get("vote_result_tied"):
+                tied = ", ".join(
+                    difficulty.upper()
+                    for difficulty in state.get("vote_result_tied_options", [])
+                )
+                result_line = f"Tie between {tied}. Random pick: {selected}"
+            else:
+                result_line = f"Selected difficulty: {selected}"
+            draw_text(
+                screen,
+                font,
+                result_line,
+                GREEN,
+                WINDOW_WIDTH // 2,
+                500,
+                center=True,
+            )
+            draw_text(
+                screen,
+                small_font,
+                "Game starting...",
+                MUTED,
+                WINDOW_WIDTH // 2,
+                545,
+                center=True,
+            )
+
         else:
             pygame.draw.rect(screen, PANEL, (0, 0, WINDOW_WIDTH, 82))
             draw_text(screen, font, f"Players: {len(state['players'])}", TEXT, 20, 16)
@@ -429,6 +605,8 @@ def main():
                 for terminal_id in NORMAL_TERMINALS
             )
             draw_text(screen, font, f"Tasks: {completed}/3", TEXT, 590, 16)
+            difficulty = state.get("selected_difficulty") or "?"
+            draw_text(screen, font, f"Mode: {difficulty.upper()}", TEXT, 725, 16)
             draw_text(screen, small_font, "Move: WASD/arrows   Interact: E", MUTED, 20, 52)
 
             for x in range(0, WINDOW_WIDTH, 50):
@@ -588,6 +766,7 @@ def main():
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)
                 draw_text(screen, font, answer, TEXT, 210, 452)
+                draw_typing_indicator(screen, font, answer, 210, 452, TEXT, now)
                 draw_text(screen, small_font, "Enter: submit   Esc: close", MUTED, 195, 505)
 
             if state["status"] in ("win", "loss"):

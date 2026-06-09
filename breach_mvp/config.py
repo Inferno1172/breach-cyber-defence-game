@@ -15,6 +15,7 @@ INTERACTION_RANGE = 80
 GAME_DURATION_SECONDS = 300
 MIN_PLAYERS = 2
 PRESSURE_PAD_RADIUS = 38
+DIFFICULTIES = ("easy", "medium", "hard")
 
 PRESSURE_PADS = {
     "pad_left": {"x": 350, "y": 510},
