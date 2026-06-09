@@ -4,7 +4,7 @@ A small real-time multiplayer cybersecurity social deduction prototype built
 with Pygame, `asyncio`, and WebSockets.
 
 The server remains authoritative: clients only send movement and action
-requests. The server validates tasks, kills, revives, meetings, sabotage, flag
+requests. The server validates tasks, kills, revives, sabotage, flag
 submissions, collisions, cooldowns, and win/loss state.
 
 ## Setup
@@ -38,32 +38,33 @@ Flow:
 
 - Move: `WASD` or arrow keys
 - Interact with task / recovery task / Exit Gate: `E`
+- Actions help: `Tab` or click the Actions button above Manual
 - Manual: `F1` or click the bottom-right Manual button
-- Impostor kill: `K`
-- Impostor sabotage nearby task: `X`
-- Emergency meeting: `M` near the meeting button
-- Report body: `B` near a body
-- Revive nearby angel with beacon: `V`
-- Angel hint near active task: `H`
-- Meeting vote: `1-9`, skip with `0`
+- Impostor kill: `K` when a crewmate is close enough
+- Impostor sabotage menu: `X`, then choose an unfinished task with `1-9`
+- Revive nearby ghost with beacon: `V`
+- Ghost hint near active task: `H`
 - Reset after game over: `R`
 
 ## Vertical Slice Features
 
 - Player-chosen specialties: Python Engineer, Cryptographer, Network Analyst
 - Server-assigned social roles: Crewmate or Impostor
-- Dead players become Angels
+- Killed crewmates become Ghosts
+- Ghosts can still attempt tasks, but ghost completions do not recover
+  fragments or increase global progress
 - Modular MCQ task challenges with categories, difficulty, options, answers,
   explanations, hints, and flag fragments
 - Task failures disable that task for 30 seconds
 - Completed standard tasks recover flag fragments
 - Final flag is submitted at the Core Server / Exit Gate
 - Wrong flag submissions add 5 breach
-- Impostor can kill living crewmates and sabotage task difficulty
-- Meetings freeze living players and resolve majority votes
+- Impostor can kill living crewmates with a cooldown
+- Impostor can sabotage unfinished tasks by raising their difficulty
+- Sabotage temporarily disables the in-game manual
 - Recovery tasks spawn revive beacons
-- Crewmate revive returns an angel as a living crewmate
-- Impostor revive returns an angel as a ghost crewmate
+- Crewmate revive returns a ghost as a living crewmate
+- Impostor revive returns a ghost as a ghost crewmate
 - In-game handbook is generated from challenge metadata
 
 ## LAN Test

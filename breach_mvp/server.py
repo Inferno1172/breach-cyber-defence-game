@@ -22,6 +22,7 @@ from config import (
     INTERACTION_RANGE,
     KILL_COOLDOWN_SECONDS,
     KILL_RANGE,
+    MANUAL_DISABLE_SECONDS,
     MAX_X,
     MAX_Y,
     MEETING_BUTTON,
@@ -68,6 +69,7 @@ recovery_task = {
     "holder": None,
     "next_spawn_at": None,
 }
+manual_disabled_until = 0
 
 
 def fresh_tasks(base_difficulty="easy"):
@@ -173,7 +175,7 @@ def move_player(player, dx, dy):
     next_x = max(MIN_X, min(MAX_X, player["x"] + dx))
     next_y = max(MIN_Y, min(MAX_Y, player["y"] + dy))
 
-    if player.get("life_state") in ("angel", "ghost_crewmate"):
+    if player.get("life_state") in ("ghost", "angel", "ghost_crewmate"):
         player["x"] = next_x
         player["y"] = next_y
         return
@@ -219,6 +221,24 @@ def serialize_recovery_task():
     }
 
 
+def serialize_players():
+    serialized = {}
+    current_time = now()
+    for player_id, player in players.items():
+        serialized[player_id] = {
+            **player,
+            "kill_cooldown_remaining": max(
+                0,
+                int(KILL_COOLDOWN_SECONDS - (current_time - player.get("last_kill_at", 0))),
+            ),
+            "sabotage_cooldown_remaining": max(
+                0,
+                int(SABOTAGE_COOLDOWN_SECONDS - (current_time - player.get("last_sabotage_at", 0))),
+            ),
+        }
+    return serialized
+
+
 def public_state():
     difficulty_votes = {difficulty: 0 for difficulty in DIFFICULTIES}
     for player in players.values():
@@ -229,7 +249,7 @@ def public_state():
     phase = "game_over" if game_status in ("win", "loss") else game_status
     completed = sum(1 for task in tasks.values() if task["completed"])
     return {
-        "players": players,
+        "players": serialize_players(),
         "tasks": serialize_tasks(),
         "timer": current_timer(),
         "breach_meter": breach_meter,
@@ -251,6 +271,7 @@ def public_state():
         "recovery_task": serialize_recovery_task(),
         "bodies": bodies,
         "final_flag_length": len(FINAL_FLAG),
+        "manual_disabled_remaining": max(0, int(manual_disabled_until - now())),
         "map_indicators": {
             "active_tasks": [
                 tid for tid, task in tasks.items()
@@ -355,7 +376,7 @@ def start_game_after_vote_results():
 def reset_state():
     global breach_meter, game_started_at, game_status, selected_difficulty, game_result
     global vote_result_started_at, vote_result_tied, vote_result_tied_options, tasks
-    global roles_assigned, meeting, recovery_task
+    global roles_assigned, meeting, recovery_task, manual_disabled_until
     breach_meter = 0
     game_started_at = None
     game_status = "lobby"
@@ -370,6 +391,7 @@ def reset_state():
     roles_assigned = False
     meeting = None
     recovery_task = {"active": False, "holder": None, "next_spawn_at": None}
+    manual_disabled_until = 0
     for index, player in enumerate(active_players()):
         player["x"] = 100 + (index % 6) * 45
         player["y"] = 600
@@ -381,8 +403,15 @@ def reset_state():
         player["has_revive_beacon"] = False
 
 
-def player_can_task(player):
-    return player.get("life_state") == "alive" and player.get("social_role") == "crewmate"
+def player_can_attempt_task(player):
+    return (
+        player.get("social_role") == "crewmate"
+        and player.get("life_state") in ("alive", "ghost", "ghost_crewmate")
+    )
+
+
+def player_contributes_progress(player):
+    return player.get("social_role") == "crewmate" and player.get("life_state") == "alive"
 
 
 def player_can_vote(player):
@@ -414,7 +443,7 @@ def spawn_recovery_task_if_needed():
 
 
 def kill_player(target):
-    target["life_state"] = "angel"
+    target["life_state"] = "ghost"
     target["alive"] = False
     bodies[target["id"]] = {
         "player_id": target["id"],
@@ -452,7 +481,7 @@ def finish_meeting():
             ejected_id = top_targets[0]
     if ejected_id and ejected_id != "skip" and ejected_id in players:
         target = players[ejected_id]
-        target["life_state"] = "angel"
+        target["life_state"] = "ghost"
         target["alive"] = False
         bodies.pop(ejected_id, None)
     meeting = None
@@ -487,19 +516,19 @@ def nearest_body(player):
     )
 
 
-def nearest_angel(player):
+def nearest_ghost(player):
     candidates = [
         target
         for target in active_players()
         if target["id"] != player["id"]
-        and target.get("life_state") == "angel"
+        and target.get("life_state") in ("ghost", "angel")
         and distance(player, target) <= REVIVE_RANGE
     ]
     return min(candidates, key=lambda target: distance(player, target), default=None)
 
 
 async def handle_message(websocket, player_id, message):
-    global breach_meter
+    global breach_meter, manual_disabled_until
 
     message_type = message.get("type")
     player = players[player_id]
@@ -609,8 +638,8 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Unknown terminal.")
             return
         task = tasks[terminal_id]
-        if not player_can_task(player):
-            await send_error(websocket, "Only living crewmates can complete standard tasks.")
+        if not player_can_attempt_task(player):
+            await send_error(websocket, "Only crewmates and ghosts can attempt standard tasks.")
             return
         if task["completed"]:
             await send_error(websocket, "That task is already complete.")
@@ -672,7 +701,7 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Unknown terminal.")
             return
         task = tasks[terminal_id]
-        if not player_can_task(player) or task["completed"]:
+        if not player_can_attempt_task(player) or task["completed"]:
             await send_error(websocket, "That task is no longer available.")
             return
         if task_cooldown_remaining(task):
@@ -686,22 +715,35 @@ async def handle_message(websocket, player_id, message):
         correct = answer_matches(challenge, answer)
         role_bonus = bool(challenge["role"] and player["specialty"] == challenge["role"])
         penalty = 5 if role_bonus else 10
-        if correct:
+        contributes = player_contributes_progress(player)
+        if correct and contributes:
             task["completed"] = True
             task["awarded_fragment"] = challenge["fragment"]
             if challenge["fragment"] not in known_fragments:
                 known_fragments.append(challenge["fragment"])
             breach_meter = max(0, breach_meter - 10)
-        else:
+        elif correct:
+            pass
+        elif contributes:
             task["cooldown_until"] = now() + TASK_COOLDOWN_SECONDS
             breach_meter = min(100, breach_meter + penalty)
+        else:
+            pass
         await send(
             websocket,
             {
                 "type": "task_result",
                 "terminal_id": terminal_id,
                 "correct": correct,
-                "message": "Fragment recovered!" if correct else f"Wrong answer. Task disabled for {TASK_COOLDOWN_SECONDS}s.",
+                "message": (
+                    "Fragment recovered!"
+                    if correct and contributes
+                    else "Ghost solved it. No team progress gained."
+                    if correct
+                    else f"Wrong answer. Task disabled for {TASK_COOLDOWN_SECONDS}s."
+                    if contributes
+                    else "Ghost answer was wrong. No team penalty applied."
+                ),
                 "explanation": challenge["explanation"],
             },
         )
@@ -709,7 +751,7 @@ async def handle_message(websocket, player_id, message):
     elif message_type == "submit_flag":
         if game_status != "playing":
             return
-        if not player_can_task(player):
+        if not player_contributes_progress(player):
             await send_error(websocket, "Only living crewmates can submit the final flag.")
             return
         if not terminal_in_range(player, "terminal_core"):
@@ -756,44 +798,24 @@ async def handle_message(websocket, player_id, message):
         task["difficulty"] = next_difficulty(task["difficulty"])
         task["sabotaged"] = True
         player["last_sabotage_at"] = now()
+        manual_disabled_until = now() + MANUAL_DISABLE_SECONDS
 
     elif message_type == "call_meeting":
-        if game_status != "playing" or player.get("life_state") != "alive":
-            return
-        reason = message.get("reason", "emergency")
-        if reason == "body":
-            body = nearest_body(player)
-            if not body:
-                await send_error(websocket, "No body nearby.")
-                return
-            bodies.pop(body["player_id"], None)
-            start_meeting("body reported", player_id)
-        else:
-            if point_distance(player, MEETING_BUTTON) > INTERACTION_RANGE:
-                await send_error(websocket, "Move closer to the emergency button.")
-                return
-            start_meeting("emergency meeting", player_id)
+        await send_error(websocket, "Meetings are disabled in this build.")
 
     elif message_type == "meeting_vote":
-        if game_status != "meeting" or not meeting:
-            return
-        if not player_can_vote(player):
-            await send_error(websocket, "You cannot vote.")
-            return
-        target_id = str(message.get("target_id", "skip"))
-        if target_id != "skip" and target_id not in {p["id"] for p in living_voters()}:
-            await send_error(websocket, "Invalid vote target.")
-            return
-        meeting["votes"][player_id] = target_id
-        if len(meeting["votes"]) >= len(living_voters()):
-            finish_meeting()
+        await send_error(websocket, "Meetings are disabled in this build.")
 
     elif message_type == "revive":
         if game_status != "playing" or player.get("life_state") != "alive" or not player.get("has_revive_beacon"):
             return
-        target = players.get(message.get("target_id")) or nearest_angel(player)
-        if not target or target.get("life_state") != "angel" or distance(player, target) > REVIVE_RANGE:
-            await send_error(websocket, "No angel in revive range.")
+        target = players.get(message.get("target_id")) or nearest_ghost(player)
+        if (
+            not target
+            or target.get("life_state") not in ("ghost", "angel")
+            or distance(player, target) > REVIVE_RANGE
+        ):
+            await send_error(websocket, "No ghost in revive range.")
             return
         if player.get("social_role") == "impostor":
             target["life_state"] = "ghost_crewmate"
@@ -808,7 +830,7 @@ async def handle_message(websocket, player_id, message):
         bodies.pop(target["id"], None)
 
     elif message_type == "angel_hint":
-        if player.get("life_state") != "angel":
+        if player.get("life_state") not in ("ghost", "angel"):
             return
         nearby = [
             terminal_id
