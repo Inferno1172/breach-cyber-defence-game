@@ -441,12 +441,14 @@ def main():
                     elif manual_open:
                         manual_open = False
                     elif popup:
+                        set_player_fixing(player_visuals, player_id, False, now)
                         popup = None
                         answer = ""
                     else:
                         running = False
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
+                    set_player_fixing(player_visuals, player_id, False, now)
                     popup = None
                 elif popup:
                     if event.key == pygame.K_RETURN:
@@ -547,6 +549,7 @@ def main():
                     terminal_id = nearest_terminal(player, state)
                     if terminal_id:
                         network.send({"type": "interact", "terminal_id": terminal_id})
+                        set_player_fixing(player_visuals, player_id, True, now)
                     else:
                         notice = "Move within 80 pixels of a terminal."
                         notice_color = YELLOW
@@ -609,10 +612,12 @@ def main():
             elif message_type == "task_opened":
                 popup = message
                 answer = ""
+                set_player_fixing(player_visuals, player_id, True, now)
             elif message_type == "task_result":
                 notice = message["message"]
                 notice_color = GREEN if message["correct"] else RED
                 notice_until = now + 3
+                set_player_fixing(player_visuals, player_id, False, now)
                 if message["correct"]:
                     popup = None
                     answer = ""
@@ -624,10 +629,12 @@ def main():
                 notice = message["message"]
                 notice_color = RED
                 notice_until = now + 3
+                set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "game_over":
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
+                set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
 
         if screen_name == "game" and not popup and state.get("phase") == "playing":
