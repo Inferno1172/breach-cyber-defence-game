@@ -45,7 +45,7 @@ Defenders win when all systems reach 100 health.
 Attackers win when all systems reach 0 health.
 The demo client intentionally exposes only the simple E and X action loop.
 Do not add extra combat or social-deduction actions to the demo surface.
-Pressure pads were removed as unused visual clutter.
+Pressure pads and the Core Server were removed as unused visual clutter.
 Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
 After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
 Data Center questions focus on Python Basics.
@@ -61,7 +61,7 @@ Cryptographer maps to the Network Core.
 Network Analyst maps to the Power Grid.
 Visible roles are Defender and Attacker.
 Wire roles remain legacy `crewmate` and `impostor` for compatibility.
-Life states include lobby and alive for the current demo surface.
+Life state stays internal and should not be shown under player names.
 Do not confuse `role`, `specialty`, `social_role`, and `life_state`.
 Specialty controls bonus text, matching challenge bonuses, and player color.
 Social role controls whether E repairs health or earns Attack Points.
@@ -101,7 +101,7 @@ WASD or arrow keys move.
 Enter joins or submits text answers.
 Space toggles lobby ready.
 Number keys choose specialty, vote difficulty, answer MCQs, or choose ability targets.
-E interacts with Data Center, Network Core, Power Grid, and Lab Control.
+E interacts with Data Center, Network Core, and Power Grid.
 F1 opens the Lab Guide.
 X opens or closes the attacker ability menu for attackers.
 R resets after game over.
@@ -132,13 +132,9 @@ Sprites scale to `SPRITE_HEIGHT`.
 Terminal sprites live in `assets/sprites/terminal`.
 Normal systems use Data Center, Network Core, and Power Grid sprites.
 Terminal sprites scale to `TERMINAL_SPRITE_HEIGHT`.
-Sprite terminals need title and status text above the art.
-Sprite terminals need shadow or glow treatment for dark-map contrast.
-Core Server remains a compact card unless a dedicated sprite is added.
+Sprite terminals need readable title/status text and dark-map contrast.
 `update_player_visuals()` smooths server positions locally.
 `draw_player()` selects fix, run, or idle from visual state.
-Circle player rendering remains the fallback for missing sprite frames.
-Card terminal rendering remains the fallback for missing terminal sprites.
 Keep fallback behavior intact when extending sprites.
 Fix frames exist under `assets/sprites/engineer/fix`.
 The server broadcasts player `activity = "fixing"` after valid interactions.
@@ -192,7 +188,7 @@ Tied votes are resolved randomly by the server.
 Standard tasks start at selected difficulty.
 Each infrastructure system starts with server-owned health.
 System health drives `global_progress`.
-Do not use flag collection or core unlock as the current demo win condition.
+Do not use flag collection, Core Server, or core unlock as the current demo win condition.
 Keep public state limited to intended shared information.
 
 ## Attacker Ability System

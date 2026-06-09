@@ -34,7 +34,6 @@ RECOVERY_INTERVAL_SECONDS = 120
 REVIVE_RANGE = 65
 BODY_REPORT_RANGE = 80
 ANGEL_HINT_RANGE = 110
-FINAL_FLAG = "CTF{PYTH0N_RULES}"
 
 MEETING_BUTTON = {"x": 500, "y": 585}
 RECOVERY_TASK = {"label": "Recovery Task", "x": 850, "y": 510, "color": (255, 165, 80)}
@@ -65,12 +64,6 @@ TERMINALS = {
         "x": 750,
         "y": 250,
         "color": (70, 220, 150),
-    },
-    "terminal_core": {
-        "label": "Core Server",
-        "x": 500,
-        "y": 390,
-        "color": (245, 205, 80),
     },
 }
 
