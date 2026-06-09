@@ -18,6 +18,8 @@ from config import (
     PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_PORT,
+    TERMINAL_HEIGHT,
+    TERMINAL_WIDTH,
     TERMINALS,
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
@@ -190,18 +192,13 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
 
     if frames:
         fps = RUN_ANIMATION_FPS if moving else IDLE_ANIMATION_FPS
-        frame = frames[int(now * fps) % len(frames)]
+        frame = frames[int(now * fps) % len(frames)] if moving else frames[0]
         if visual["facing"] < 0:
             frame = pygame.transform.flip(frame, True, False)
         rect = frame.get_rect(midbottom=(position[0], position[1] + PLAYER_RADIUS))
         shadow_rect = pygame.Rect(0, 0, 44, 12)
         shadow_rect.center = (position[0], position[1] + PLAYER_RADIUS - 3)
         pygame.draw.ellipse(surface, (4, 8, 14), shadow_rect)
-        if is_current:
-            outline = rect.inflate(8, 8)
-            pygame.draw.rect(surface, TEXT, outline, 2, border_radius=8)
-        else:
-            pygame.draw.rect(surface, color, rect.inflate(4, 4), 2, border_radius=6)
         surface.blit(frame, rect)
     else:
         pygame.draw.circle(surface, color, position, PLAYER_RADIUS)
@@ -739,7 +736,7 @@ def main():
                 is_core = terminal_id == "terminal_core"
                 locked = is_core and not state.get("core_unlocked", False)
                 color = GREEN if complete else (MUTED if locked else terminal["color"])
-                rect = pygame.Rect(0, 0, 140, 72)
+                rect = pygame.Rect(0, 0, TERMINAL_WIDTH, TERMINAL_HEIGHT)
                 rect.center = (terminal["x"], terminal["y"])
                 pygame.draw.rect(screen, (28, 39, 56), rect, border_radius=5)
                 pygame.draw.rect(screen, color, rect, 3, 5)

@@ -17,11 +17,15 @@ from config import (
     MIN_X,
     MIN_Y,
     NORMAL_TERMINALS,
+    PLAYER_RADIUS,
     PRESSURE_PAD_RADIUS,
     PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_HOST,
     SERVER_PORT,
+    TERMINAL_COLLISION_PADDING,
+    TERMINAL_HEIGHT,
+    TERMINAL_WIDTH,
     TERMINALS,
 )
 
@@ -118,6 +122,41 @@ async def send_error(websocket, message):
 def terminal_in_range(player, terminal_id):
     terminal = TERMINALS[terminal_id]
     return math.hypot(player["x"] - terminal["x"], player["y"] - terminal["y"]) <= INTERACTION_RANGE
+
+
+def circle_hits_rect(cx, cy, radius, rect):
+    left, top, right, bottom = rect
+    closest_x = max(left, min(cx, right))
+    closest_y = max(top, min(cy, bottom))
+    return math.hypot(cx - closest_x, cy - closest_y) < radius
+
+
+def terminal_collision_rect(terminal):
+    half_width = TERMINAL_WIDTH / 2 + TERMINAL_COLLISION_PADDING
+    half_height = TERMINAL_HEIGHT / 2 + TERMINAL_COLLISION_PADDING
+    return (
+        terminal["x"] - half_width,
+        terminal["y"] - half_height,
+        terminal["x"] + half_width,
+        terminal["y"] + half_height,
+    )
+
+
+def position_blocked(x, y):
+    return any(
+        circle_hits_rect(x, y, PLAYER_RADIUS, terminal_collision_rect(terminal))
+        for terminal in TERMINALS.values()
+    )
+
+
+def move_player(player, dx, dy):
+    next_x = max(MIN_X, min(MAX_X, player["x"] + dx))
+    next_y = max(MIN_Y, min(MAX_Y, player["y"] + dy))
+
+    if not position_blocked(next_x, player["y"]):
+        player["x"] = next_x
+    if not position_blocked(player["x"], next_y):
+        player["y"] = next_y
 
 
 def begin_voting_if_ready():
@@ -253,8 +292,7 @@ async def handle_message(websocket, player_id, message):
         except (TypeError, ValueError):
             await send_error(websocket, "Movement must be numeric.")
             return
-        player["x"] = max(MIN_X, min(MAX_X, player["x"] + dx))
-        player["y"] = max(MIN_Y, min(MAX_Y, player["y"] + dy))
+        move_player(player, dx, dy)
         update_pressure_pads()
 
     elif message_type == "interact":
