@@ -221,25 +221,59 @@ def serialize_recovery_task():
     }
 
 
-def serialize_players():
-    serialized = {}
+def serialize_player(player, viewer_id):
+    is_self = player["id"] == viewer_id
     current_time = now()
-    for player_id, player in players.items():
-        serialized[player_id] = {
-            **player,
-            "kill_cooldown_remaining": max(
-                0,
-                int(KILL_COOLDOWN_SECONDS - (current_time - player.get("last_kill_at", 0))),
-            ),
-            "sabotage_cooldown_remaining": max(
-                0,
-                int(SABOTAGE_COOLDOWN_SECONDS - (current_time - player.get("last_sabotage_at", 0))),
-            ),
-        }
+    serialized = {
+        "id": player["id"],
+        "name": player["name"],
+        "x": player["x"],
+        "y": player["y"],
+        "role": player.get("role", ""),
+        "specialty": player.get("specialty", ""),
+        "life_state": player.get("life_state", ""),
+        "alive": player.get("alive", False),
+        "color": player.get("color", (220, 220, 220)),
+        "ready": player.get("ready", False),
+        "joined": player.get("joined", False),
+        "difficulty_vote": player.get("difficulty_vote", ""),
+    }
+    if is_self:
+        serialized.update(
+            {
+                "social_role": player.get("social_role", ""),
+                "has_revive_beacon": player.get("has_revive_beacon", False),
+                "kill_cooldown_remaining": max(
+                    0,
+                    int(
+                        KILL_COOLDOWN_SECONDS
+                        - (current_time - player.get("last_kill_at", 0))
+                    ),
+                ),
+                "sabotage_cooldown_remaining": max(
+                    0,
+                    int(
+                        SABOTAGE_COOLDOWN_SECONDS
+                        - (current_time - player.get("last_sabotage_at", 0))
+                    ),
+                ),
+            }
+        )
+    elif game_status in ("win", "loss"):
+        serialized["social_role"] = player.get("social_role", "")
+    else:
+        serialized["social_role"] = ""
     return serialized
 
 
-def public_state():
+def serialize_players(viewer_id):
+    serialized = {}
+    for player_id, player in players.items():
+        serialized[player_id] = serialize_player(player, viewer_id)
+    return serialized
+
+
+def public_state(viewer_id):
     difficulty_votes = {difficulty: 0 for difficulty in DIFFICULTIES}
     for player in players.values():
         vote = player.get("difficulty_vote")
@@ -249,7 +283,7 @@ def public_state():
     phase = "game_over" if game_status in ("win", "loss") else game_status
     completed = sum(1 for task in tasks.values() if task["completed"])
     return {
-        "players": serialize_players(),
+        "players": serialize_players(viewer_id),
         "tasks": serialize_tasks(),
         "timer": current_timer(),
         "breach_meter": breach_meter,
@@ -264,8 +298,7 @@ def public_state():
         "vote_result_tied": vote_result_tied,
         "vote_result_tied_options": vote_result_tied_options,
         "core_unlocked": core_unlocked(),
-        "flag_fragments": [get_challenge(tid, selected_difficulty or "easy")["fragment"] for tid in NORMAL_TERMINALS],
-        "known_fragments": known_fragments,
+        "known_fragments": list(known_fragments),
         "global_progress": completed / len(NORMAL_TERMINALS),
         "meeting": serialize_meeting(),
         "recovery_task": serialize_recovery_task(),
@@ -899,7 +932,6 @@ async def connection_handler(websocket):
 
 async def broadcast_loop():
     while True:
-        state = public_state()
         result = None
         start_game_after_vote_results()
         spawn_recovery_task_if_needed()
@@ -910,10 +942,18 @@ async def broadcast_loop():
             result = game_result
 
         if clients:
-            recipients = list(clients.values())
-            state_message = json.dumps({"type": "state_update", "state": public_state()})
             await asyncio.gather(
-                *(client.send(state_message) for client in recipients),
+                *(
+                    client.send(
+                        json.dumps(
+                            {
+                                "type": "state_update",
+                                "state": public_state(player_id),
+                            }
+                        )
+                    )
+                    for player_id, client in list(clients.items())
+                ),
                 return_exceptions=True,
             )
             if result:
