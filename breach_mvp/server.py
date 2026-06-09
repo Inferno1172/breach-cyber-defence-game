@@ -1,28 +1,36 @@
 import asyncio
 import json
 import math
+import os
 import random
 import time
+import urllib.error
+import urllib.request
 import uuid
 
 from challenges import (
     CHALLENGES,
     RECOVERY_CHALLENGE,
+    TERMINAL_TOPICS,
     answer_matches,
     get_challenge,
+    make_local_challenge,
     next_difficulty,
 )
 from config import (
+    ABILITY_COOLDOWN_SECONDS,
     ANGEL_HINT_RANGE,
+    ATTACK_POINT_REWARD,
+    BLACKOUT_DURATION_SECONDS,
     BODY_REPORT_RANGE,
     BROADCAST_HZ,
     DIFFICULTIES,
     FINAL_FLAG,
     GAME_DURATION_SECONDS,
+    INFRASTRUCTURE_SYSTEMS,
     INTERACTION_RANGE,
-    KILL_COOLDOWN_SECONDS,
-    KILL_RANGE,
     MANUAL_DISABLE_SECONDS,
+    MALWARE_DAMAGE,
     MAX_X,
     MAX_Y,
     MEETING_BUTTON,
@@ -32,6 +40,7 @@ from config import (
     MIN_Y,
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
+    REPAIR_BEACON_CHANCE,
     RECOVERY_INTERVAL_SECONDS,
     RECOVERY_TASK,
     REVIVE_RANGE,
@@ -39,6 +48,9 @@ from config import (
     SERVER_HOST,
     SERVER_PORT,
     SPAWN_POINTS,
+    SPECIALTY_BONUS,
+    SYSTEM_HEALTH_DELTA,
+    SYSTEM_START_HEALTH,
     TASK_COOLDOWN_SECONDS,
     TERMINAL_COLLISION_PADDING,
     TERMINAL_HEIGHT,
@@ -70,20 +82,76 @@ recovery_task = {
     "next_spawn_at": None,
 }
 manual_disabled_until = 0
+ability_blackouts = {}
+ATTACKER_ABILITIES = {
+    "BLACKOUT": {"cost": 1},
+    "FALSE_ALERT": {"cost": 2},
+    "MALWARE_INJECTION": {"cost": 3},
+}
+
+
+def load_env_file():
+    env_path = os.path.join(os.path.dirname(__file__), ".env")
+    if not os.path.exists(env_path):
+        return
+    with open(env_path, "r", encoding="utf-8") as env_file:
+        for line in env_file:
+            stripped = line.strip()
+            if not stripped or stripped.startswith("#") or "=" not in stripped:
+                continue
+            key, value = stripped.split("=", 1)
+            key = key.strip()
+            value = value.strip().strip('"').strip("'")
+            if key:
+                os.environ.setdefault(key, value)
+
+
+load_env_file()
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "gpt-4.1-mini").strip() or "gpt-4.1-mini"
 
 
 def fresh_tasks(base_difficulty="easy"):
     return {
         terminal_id: {
             "id": terminal_id,
-            "completed": False,
+            "system_name": INFRASTRUCTURE_SYSTEMS[terminal_id],
+            "health": SYSTEM_START_HEALTH,
+            "status": system_status(SYSTEM_START_HEALTH),
+            "completed": SYSTEM_START_HEALTH >= 100,
             "cooldown_until": 0,
+            "repair_cooldown_until": 0,
+            "attack_cooldown_until": 0,
             "sabotaged": False,
             "difficulty": base_difficulty,
             "awarded_fragment": None,
         }
         for terminal_id in NORMAL_TERMINALS
     }
+
+
+def system_status(health):
+    if health >= 100:
+        return "RESTORED"
+    if health <= 0:
+        return "OFFLINE"
+    if health <= 25:
+        return "CRITICAL"
+    if health <= 50:
+        return "DEGRADED"
+    return "STABLE"
+
+
+def clamp_health(value):
+    return max(0, min(100, int(value)))
+
+
+def sync_task_health(task):
+    task["health"] = clamp_health(task["health"])
+    task["status"] = system_status(task["health"])
+    task["completed"] = task["health"] >= 100
+    if task["health"] >= 100:
+        task["sabotaged"] = False
 
 
 tasks = fresh_tasks()
@@ -100,12 +168,267 @@ def current_timer():
     return max(0, GAME_DURATION_SECONDS - int(elapsed))
 
 
-def task_cooldown_remaining(task):
-    return max(0, int(task["cooldown_until"] - now()))
+def task_cooldown_remaining(task, action=None):
+    if action == "repair":
+        cooldown_until = task.get("repair_cooldown_until", task.get("cooldown_until", 0))
+    elif action == "attack":
+        cooldown_until = task.get("attack_cooldown_until", task.get("cooldown_until", 0))
+    else:
+        return max(
+            task_cooldown_remaining(task, "repair"),
+            task_cooldown_remaining(task, "attack"),
+        )
+    return max(0, int(cooldown_until - now()))
+
+
+def ability_cooldown_remaining(player, ability):
+    cooldowns = player.get("ability_cooldowns", {})
+    return max(0, int(cooldowns.get(ability, 0) - now()))
+
+
+def learning_profile(player, terminal_id):
+    profiles = player.setdefault("learning_profile", {})
+    return profiles.setdefault(
+        terminal_id,
+        {
+            "attempts": 0,
+            "correct_streak": 0,
+            "wrong_streak": 0,
+            "last_missed_concept": "",
+            "last_mastered_concept": "",
+        },
+    )
+
+
+def record_learning_result(player, terminal_id, challenge, correct):
+    profile = learning_profile(player, terminal_id)
+    profile["attempts"] += 1
+    concept = challenge.get("concept") or challenge.get("category", "general")
+    if correct:
+        profile["correct_streak"] += 1
+        profile["wrong_streak"] = 0
+        profile["last_mastered_concept"] = concept
+    else:
+        profile["wrong_streak"] += 1
+        profile["correct_streak"] = 0
+        profile["last_missed_concept"] = concept
+
+
+def openai_challenge_schema():
+    return {
+        "type": "object",
+        "additionalProperties": False,
+        "properties": {
+            "title": {"type": "string"},
+            "category": {"type": "string"},
+            "question": {"type": "string"},
+            "options": {
+                "type": "array",
+                "items": {"type": "string"},
+            },
+            "correct_index": {"type": "integer"},
+            "explanation": {"type": "string"},
+            "hint": {"type": "string"},
+            "relevance": {"type": "string"},
+            "concept": {"type": "string"},
+        },
+        "required": [
+            "title",
+            "category",
+            "question",
+            "options",
+            "correct_index",
+            "explanation",
+            "hint",
+            "relevance",
+            "concept",
+        ],
+    }
+
+
+def extract_openai_text(response_data):
+    if isinstance(response_data.get("output_text"), str):
+        return response_data["output_text"]
+    for item in response_data.get("output", []):
+        for content in item.get("content", []):
+            if isinstance(content, dict) and isinstance(content.get("text"), str):
+                return content["text"]
+    return ""
+
+
+def openai_prompt(player, terminal_id, difficulty, profile):
+    system_name = INFRASTRUCTURE_SYSTEMS[terminal_id]
+    topic = TERMINAL_TOPICS[terminal_id]
+    specialty = player.get("specialty") or "Unassigned"
+    action = "attack" if player_attacks_system(player) else "repair"
+    side = "Attacker" if action == "attack" else "Defender"
+    focus = topic["attacker_focus"] if action == "attack" else topic["defender_focus"]
+    if profile["wrong_streak"] > 0:
+        adaptation = (
+            f"The player recently missed {profile['last_missed_concept']}. "
+            "Ask a similar question that teaches the same idea with new values."
+        )
+    elif profile["correct_streak"] >= 2:
+        adaptation = (
+            f"The player is doing well after {profile['correct_streak']} correct answers. "
+            "Switch to a different concept in the same specialty."
+        )
+    else:
+        adaptation = "Treat this as a fresh player and ask a clear beginner-friendly question."
+    return (
+        f"Generate one fresh {difficulty} multiple-choice cybersecurity question for BREACH. "
+        f"System: {system_name}. Domain: {topic['category']}. Player specialty: {specialty}. "
+        f"Side: {side}. The question should be about {focus}. "
+        "The hackathon challenge statement wants Python Basics, Reverse Engineering, Pwn / binary exploitation, "
+        "or expandable cybersecurity domains, so keep the content practical and gameplay-friendly. "
+        f"Attempts on this system: {profile['attempts']}. {adaptation} "
+        "Keep the question short enough for a Pygame popup. Use exactly four options. "
+        "Do not repeat the exact examples len(['a','b','c']), nc example.com, or strcmp(input,'open')."
+    )
+
+
+def call_openai_challenge(player, terminal_id, difficulty, profile):
+    if not OPENAI_API_KEY:
+        return None
+    payload = {
+        "model": OPENAI_MODEL,
+        "input": [
+            {
+                "role": "system",
+                "content": (
+                    "You generate concise cybersecurity training MCQs for a hackathon game. "
+                    "Return only data matching the supplied JSON schema."
+                ),
+            },
+            {"role": "user", "content": openai_prompt(player, terminal_id, difficulty, profile)},
+        ],
+        "text": {
+            "format": {
+                "type": "json_schema",
+                "name": "breach_challenge",
+                "schema": openai_challenge_schema(),
+                "strict": True,
+            }
+        },
+    }
+    request = urllib.request.Request(
+        "https://api.openai.com/v1/responses",
+        data=json.dumps(payload).encode("utf-8"),
+        headers={
+            "Authorization": f"Bearer {OPENAI_API_KEY}",
+            "Content-Type": "application/json",
+        },
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=8) as response:
+            response_data = json.loads(response.read().decode("utf-8"))
+    except (OSError, urllib.error.URLError, urllib.error.HTTPError, json.JSONDecodeError) as exc:
+        print(f"OpenAI challenge generation failed; using local fallback: {exc}")
+        return None
+    try:
+        return json.loads(extract_openai_text(response_data))
+    except json.JSONDecodeError as exc:
+        print(f"OpenAI challenge parse failed; using local fallback: {exc}")
+        return None
+
+
+def normalize_generated_challenge(raw, fallback, terminal_id, difficulty):
+    if not isinstance(raw, dict):
+        return fallback
+    options = [str(option).strip() for option in raw.get("options", []) if str(option).strip()]
+    if len(options) != 4:
+        return fallback
+    try:
+        correct_index = int(raw.get("correct_index", -1))
+    except (TypeError, ValueError):
+        return fallback
+    if correct_index not in range(4):
+        return fallback
+    correct_answer = options[correct_index]
+    answer_letter = chr(ord("a") + correct_index)
+    challenge = {
+        **fallback,
+        "id": f"openai_{terminal_id}_{difficulty}_{random.randint(1000, 9999)}",
+        "title": str(raw.get("title") or fallback["title"])[:60],
+        "category": str(raw.get("category") or fallback["category"])[:40],
+        "question": str(raw.get("question") or fallback["question"])[:240],
+        "prompt": str(raw.get("question") or fallback["question"])[:240],
+        "options": options,
+        "answers": [correct_answer, answer_letter, str(correct_index + 1)],
+        "answer": correct_answer,
+        "explanation": str(raw.get("explanation") or fallback["explanation"])[:300],
+        "hint": str(raw.get("hint") or fallback["hint"])[:160],
+        "relevance": str(raw.get("relevance") or fallback["relevance"])[:300],
+        "concept": str(raw.get("concept") or fallback.get("concept") or fallback["category"])[:50],
+        "source": "openai",
+    }
+    return challenge
+
+
+async def challenge_for_player(player, terminal_id, difficulty):
+    profile = learning_profile(player, terminal_id)
+    action = "attack" if player_attacks_system(player) else "repair"
+    fallback = make_local_challenge(terminal_id, difficulty, profile, action)
+    raw = None
+    if OPENAI_API_KEY:
+        raw = await asyncio.to_thread(call_openai_challenge, player, terminal_id, difficulty, profile)
+    challenge = normalize_generated_challenge(raw, fallback, terminal_id, difficulty)
+    challenge["terminal_id"] = terminal_id
+    return challenge
+
+
+def clean_expired_effects():
+    current_time = now()
+    expired_blackouts = [
+        player_id for player_id, expires_at in ability_blackouts.items()
+        if expires_at <= current_time
+    ]
+    for player_id in expired_blackouts:
+        ability_blackouts.pop(player_id, None)
+
+
+def serialize_effects(viewer_id):
+    clean_expired_effects()
+    blackout_expires_at = ability_blackouts.get(viewer_id)
+    return {
+        "blackout_remaining": 0
+        if blackout_expires_at is None
+        else max(0, int(blackout_expires_at - now())),
+        "false_alert": None,
+    }
+
+
+def average_system_health():
+    if not tasks:
+        return 0
+    return sum(task["health"] for task in tasks.values()) / len(tasks)
+
+
+def sync_breach_meter_to_systems():
+    global breach_meter
+    breach_meter = 100 - int(average_system_health())
+
+
+def all_systems_restored():
+    return all(task["health"] >= 100 for task in tasks.values())
+
+
+def all_systems_offline():
+    return all(task["health"] <= 0 for task in tasks.values())
 
 
 def active_players():
     return [player for player in players.values() if player.get("joined")]
+
+
+def specialty_taken_by_other(player_id, specialty):
+    return any(
+        other_id != player_id
+        and other.get("joined")
+        and other.get("specialty") == specialty
+        for other_id, other in players.items()
+    )
 
 
 def living_voters():
@@ -126,7 +449,7 @@ def living_crewmates():
 
 
 def core_unlocked():
-    return len(known_fragments) == len(NORMAL_TERMINALS)
+    return all_systems_restored()
 
 
 def distance(a, b):
@@ -186,12 +509,38 @@ def move_player(player, dx, dy):
         player["y"] = next_y
 
 
-def serialize_tasks():
+def task_action_for_player(player):
+    return "attack" if player_attacks_system(player) else "repair"
+
+
+def task_cooldown_for_player(player, task):
+    return task_cooldown_remaining(task, task_action_for_player(player))
+
+
+def start_task_cooldown_for_player(player, task):
+    key = (
+        "attack_cooldown_until"
+        if task_action_for_player(player) == "attack"
+        else "repair_cooldown_until"
+    )
+    task[key] = now() + TASK_COOLDOWN_SECONDS
+
+
+def serialize_tasks(viewer_id=None):
+    viewer = players.get(viewer_id)
     result = {}
     for terminal_id, task in tasks.items():
+        repair_cooldown = task_cooldown_remaining(task, "repair")
+        attack_cooldown = task_cooldown_remaining(task, "attack")
         result[terminal_id] = {
             **task,
-            "cooldown_remaining": task_cooldown_remaining(task),
+            "cooldown_remaining": (
+                task_cooldown_for_player(viewer, task)
+                if viewer
+                else max(repair_cooldown, attack_cooldown)
+            ),
+            "repair_cooldown_remaining": repair_cooldown,
+            "attack_cooldown_remaining": attack_cooldown,
             "label": TERMINALS[terminal_id]["label"],
             "x": TERMINALS[terminal_id]["x"],
             "y": TERMINALS[terminal_id]["y"],
@@ -244,13 +593,6 @@ def serialize_player(player, viewer_id):
             {
                 "social_role": player.get("social_role", ""),
                 "has_revive_beacon": player.get("has_revive_beacon", False),
-                "kill_cooldown_remaining": max(
-                    0,
-                    int(
-                        KILL_COOLDOWN_SECONDS
-                        - (current_time - player.get("last_kill_at", 0))
-                    ),
-                ),
                 "sabotage_cooldown_remaining": max(
                     0,
                     int(
@@ -258,6 +600,12 @@ def serialize_player(player, viewer_id):
                         - (current_time - player.get("last_sabotage_at", 0))
                     ),
                 ),
+                "attack_points": player.get("attack_points", 0),
+                "attack_bonus": player.get("attack_bonus", 0),
+                "ability_cooldowns_remaining": {
+                    ability: ability_cooldown_remaining(player, ability)
+                    for ability in ATTACKER_ABILITIES
+                },
             }
         )
     elif game_status in ("win", "loss"):
@@ -282,10 +630,11 @@ def public_state(viewer_id):
             difficulty_votes[vote] += 1
 
     phase = "game_over" if game_status in ("win", "loss") else game_status
-    completed = sum(1 for task in tasks.values() if task["completed"])
+    sync_breach_meter_to_systems()
+    restored_progress = average_system_health() / 100
     return {
         "players": serialize_players(viewer_id),
-        "tasks": serialize_tasks(),
+        "tasks": serialize_tasks(viewer_id),
         "timer": current_timer(),
         "breach_meter": breach_meter,
         "status": game_status,
@@ -300,17 +649,15 @@ def public_state(viewer_id):
         "vote_result_tied_options": vote_result_tied_options,
         "core_unlocked": core_unlocked(),
         "known_fragments": list(known_fragments),
-        "global_progress": completed / len(NORMAL_TERMINALS),
+        "global_progress": restored_progress,
         "meeting": serialize_meeting(),
         "recovery_task": serialize_recovery_task(),
         "bodies": bodies,
         "final_flag_length": len(FINAL_FLAG),
         "manual_disabled_remaining": max(0, int(manual_disabled_until - now())),
+        "effects": serialize_effects(viewer_id),
         "map_indicators": {
-            "active_tasks": [
-                tid for tid, task in tasks.items()
-                if not task["completed"] and task_cooldown_remaining(task) == 0
-            ],
+            "active_tasks": list(tasks),
             "sabotaged_tasks": [tid for tid, task in tasks.items() if task["sabotaged"]],
             "recovery_task": recovery_task["active"],
             "exit_gate": core_unlocked(),
@@ -388,8 +735,13 @@ def assign_social_roles():
         player["life_state"] = "alive"
         player["alive"] = True
         player["has_revive_beacon"] = False
-        player["last_kill_at"] = now() - KILL_COOLDOWN_SECONDS
         player["last_sabotage_at"] = now() - SABOTAGE_COOLDOWN_SECONDS
+        player["attack_points"] = 0
+        player["attack_bonus"] = 0
+        player["ability_cooldowns"] = {}
+        player["learning_profile"] = {}
+        player["active_challenge"] = None
+        player["activity"] = ""
     roles_assigned = True
 
 
@@ -399,8 +751,10 @@ def start_game_after_vote_results():
         return
     if now() - vote_result_started_at >= vote_result_seconds:
         tasks = fresh_tasks(selected_difficulty)
+        sync_breach_meter_to_systems()
         known_fragments.clear()
         bodies.clear()
+        ability_blackouts.clear()
         assign_social_roles()
         game_status = "playing"
         game_started_at = now()
@@ -415,6 +769,7 @@ def reset_state():
     global breach_meter, game_started_at, game_status, selected_difficulty, game_result
     global vote_result_started_at, vote_result_tied, vote_result_tied_options, tasks
     global roles_assigned, meeting, recovery_task, manual_disabled_until
+    global ability_blackouts
     breach_meter = 0
     game_started_at = None
     game_status = "lobby"
@@ -424,12 +779,14 @@ def reset_state():
     vote_result_tied = False
     vote_result_tied_options = []
     tasks = fresh_tasks()
+    sync_breach_meter_to_systems()
     known_fragments.clear()
     bodies.clear()
     roles_assigned = False
     meeting = None
     recovery_task = {"active": False, "holder": None, "next_spawn_at": None}
     manual_disabled_until = 0
+    ability_blackouts.clear()
     for index, player in enumerate(active_players()):
         player["x"] = 100 + (index % 6) * 45
         player["y"] = 600
@@ -440,17 +797,110 @@ def reset_state():
         player["alive"] = False
         player["has_revive_beacon"] = False
         player["activity"] = ""
+        player["attack_points"] = 0
+        player["attack_bonus"] = 0
+        player["ability_cooldowns"] = {}
+        player["learning_profile"] = {}
+        player["active_challenge"] = None
 
 
 def player_can_attempt_task(player):
+    role = player.get("social_role")
+    life_state = player.get("life_state")
     return (
-        player.get("social_role") == "crewmate"
-        and player.get("life_state") in ("alive", "ghost", "ghost_crewmate")
+        (role in ("crewmate", "impostor") and life_state == "alive")
+        or (role == "crewmate" and life_state in ("ghost", "ghost_crewmate"))
     )
 
 
 def player_contributes_progress(player):
     return player.get("social_role") == "crewmate" and player.get("life_state") == "alive"
+
+
+def player_attacks_system(player):
+    return player.get("social_role") == "impostor" and player.get("life_state") == "alive"
+
+
+def system_available_for_player(player, task):
+    if player_attacks_system(player):
+        return task["health"] > 0
+    if player.get("social_role") == "crewmate":
+        return task["health"] < 100
+    return False
+
+
+def specialty_bonus_applies(player, challenge):
+    return bool(challenge.get("role") and player.get("specialty") == challenge["role"])
+
+
+def challenge_track(challenge):
+    tracks = {
+        "Python Engineer": "programming",
+        "Cryptographer": "pwn",
+        "Network Analyst": "reverse engineering",
+    }
+    return tracks.get(challenge.get("role"), "specialty")
+
+
+def specialty_bonus_info(player, challenge):
+    applies = specialty_bonus_applies(player, challenge)
+    track = challenge_track(challenge)
+    if player_attacks_system(player):
+        label = f"+{SPECIALTY_BONUS} attack"
+    else:
+        label = f"+{SPECIALTY_BONUS} repair"
+    return {
+        "applies": applies,
+        "amount": SPECIALTY_BONUS if applies else 0,
+        "label": label if applies else "",
+        "track": track,
+    }
+
+
+def maybe_award_repair_beacon(player):
+    if player.get("has_revive_beacon"):
+        return False
+    if player.get("social_role") != "crewmate" or player.get("life_state") != "alive":
+        return False
+    if random.random() >= REPAIR_BEACON_CHANCE:
+        return False
+    player["has_revive_beacon"] = True
+    return True
+
+
+def apply_system_success(player, task, challenge):
+    role = player.get("social_role")
+    bonus_applies = specialty_bonus_applies(player, challenge)
+    if role == "crewmate" and player.get("life_state") == "alive":
+        repair_amount = SYSTEM_HEALTH_DELTA + (SPECIALTY_BONUS if bonus_applies else 0)
+        task["health"] += repair_amount
+        sync_task_health(task)
+        if task["completed"]:
+            task["awarded_fragment"] = challenge["fragment"]
+            if challenge["fragment"] not in known_fragments:
+                known_fragments.append(challenge["fragment"])
+        beacon_awarded = maybe_award_repair_beacon(player)
+        bonus_text = f" Specialty bonus +{SPECIALTY_BONUS}." if bonus_applies else ""
+        beacon_text = " Recovery Beacon acquired." if beacon_awarded else ""
+        message = f"{task['system_name']} restored by {repair_amount} to {task['health']}%.{bonus_text}{beacon_text}"
+    elif role == "impostor" and player.get("life_state") == "alive":
+        player["attack_points"] = player.get("attack_points", 0) + ATTACK_POINT_REWARD
+        if bonus_applies:
+            player["attack_bonus"] = player.get("attack_bonus", 0) + SPECIALTY_BONUS
+        start_task_cooldown_for_player(player, task)
+        bonus_text = (
+            f" Specialty bonus banked: +{SPECIALTY_BONUS} malware damage."
+            if bonus_applies
+            else ""
+        )
+        message = (
+            f"Attack Point acquired. "
+            f"Balance: {player['attack_points']}.{bonus_text}"
+        )
+    else:
+        message = "Ghost repaired it. No system health changed."
+    sync_breach_meter_to_systems()
+    return message
 
 
 def player_can_vote(player):
@@ -467,9 +917,9 @@ def set_game_over(status, result):
 def check_win_loss():
     if game_status not in ("playing", "meeting"):
         return
-    if roles_assigned and not living_crewmates():
-        set_game_over("loss", "impostor_win")
-    elif current_timer() <= 0 or breach_meter >= 100:
+    if all_systems_restored():
+        set_game_over("win", "crewmate_win")
+    elif all_systems_offline():
         set_game_over("loss", "impostor_win")
 
 
@@ -479,17 +929,6 @@ def spawn_recovery_task_if_needed():
     next_spawn_at = recovery_task.get("next_spawn_at")
     if next_spawn_at is not None and now() >= next_spawn_at:
         recovery_task["active"] = True
-
-
-def kill_player(target):
-    target["life_state"] = "ghost"
-    target["alive"] = False
-    bodies[target["id"]] = {
-        "player_id": target["id"],
-        "name": target["name"],
-        "x": target["x"],
-        "y": target["y"],
-    }
 
 
 def start_meeting(reason, caller_id):
@@ -528,18 +967,31 @@ def finish_meeting():
     check_win_loss()
 
 
-def nearest_kill_target(killer, requested_id=None):
+def nearest_defender(attacker, requested_id=None):
     candidates = [
         player
         for player in active_players()
-        if player["id"] != killer["id"]
+        if player["id"] != attacker["id"]
         and player.get("life_state") == "alive"
         and player.get("social_role") == "crewmate"
-        and distance(killer, player) <= KILL_RANGE
     ]
     if requested_id:
         candidates = [player for player in candidates if player["id"] == requested_id]
-    return min(candidates, key=lambda target: distance(killer, target), default=None)
+    return min(candidates, key=lambda target: distance(attacker, target), default=None)
+
+
+def healthy_system_ids():
+    return [
+        terminal_id
+        for terminal_id, task in tasks.items()
+        if task["health"] > 50
+    ]
+
+
+def remove_fragment_if_unrestored(task):
+    if task["health"] < 100 and task.get("awarded_fragment") in known_fragments:
+        known_fragments.remove(task["awarded_fragment"])
+        task["awarded_fragment"] = None
 
 
 def nearest_body(player):
@@ -560,7 +1012,8 @@ def nearest_ghost(player):
         target
         for target in active_players()
         if target["id"] != player["id"]
-        and target.get("life_state") in ("ghost", "angel")
+        and target.get("social_role") == "crewmate"
+        and target.get("life_state") in ("ghost", "angel", "ghost_crewmate")
         and distance(player, target) <= REVIVE_RANGE
     ]
     return min(candidates, key=lambda target: distance(player, target), default=None)
@@ -588,6 +1041,9 @@ async def handle_message(websocket, player_id, message):
         specialty = message.get("role")
         if specialty not in ROLE_COLORS:
             await send_error(websocket, "Unknown specialty.")
+            return
+        if specialty_taken_by_other(player_id, specialty):
+            await send_error(websocket, f"{specialty} is already assigned.")
             return
         player["role"] = specialty
         player["specialty"] = specialty
@@ -638,6 +1094,9 @@ async def handle_message(websocket, player_id, message):
             if not terminal_in_range(player, "terminal_core"):
                 await send_error(websocket, "Move closer to the Exit Gate.")
                 return
+            if not core_unlocked():
+                await send_error(websocket, "Restore all infrastructure systems first.")
+                return
             set_player_activity(player, "fixing")
             await send(
                 websocket,
@@ -646,19 +1105,22 @@ async def handle_message(websocket, player_id, message):
                     "kind": "flag",
                     "terminal_id": "terminal_core",
                     "title": "Final Flag Submission",
-                    "question": "Assemble and submit the recovered flag.",
+                    "question": "Assemble and submit the recovered infrastructure flag.",
                     "options": [],
-                    "hint": "Use the fragments recovered by completed tasks.",
+                    "hint": "Use the fragments recovered by restored systems.",
                     "role_bonus": False,
                 },
             )
             return
         if terminal_id == "recovery_task":
             if not recovery_task["active"] or not recovery_in_range(player):
-                await send_error(websocket, "No recovery task is available here.")
+                await send_error(websocket, "No recovery system is available here.")
                 return
-            if player.get("life_state") != "alive":
-                await send_error(websocket, "Only living players can recover a beacon.")
+            if player.get("life_state") != "alive" or player.get("social_role") != "crewmate":
+                await send_error(websocket, "Only living defenders can recover a beacon.")
+                return
+            if player.get("has_revive_beacon"):
+                await send_error(websocket, "You already carry a Recovery Beacon.")
                 return
             set_player_activity(player, "fixing")
             await send(
@@ -680,20 +1142,32 @@ async def handle_message(websocket, player_id, message):
             return
         task = tasks[terminal_id]
         if not player_can_attempt_task(player):
-            await send_error(websocket, "Only crewmates and ghosts can attempt standard tasks.")
+            await send_error(websocket, "Only defenders, attackers, and ghosts can use infrastructure systems.")
             return
-        if task["completed"]:
-            await send_error(websocket, "That task is already complete.")
+        if not system_available_for_player(player, task):
+            if player_attacks_system(player):
+                await send_error(websocket, "That system is already at 0%.")
+            else:
+                await send_error(websocket, "That system is already restored.")
             return
-        if task_cooldown_remaining(task):
-            await send_error(websocket, "That task is cooling down.")
+        cooldown_remaining = task_cooldown_for_player(player, task)
+        if cooldown_remaining:
+            action = "attack" if player_attacks_system(player) else "repair"
+            await send_error(websocket, f"That {action} is locked for {cooldown_remaining}s.")
             return
         if not terminal_in_range(player, terminal_id):
             await send_error(websocket, "Move closer to the terminal.")
             return
 
-        challenge = get_challenge(terminal_id, task["difficulty"])
+        challenge = await challenge_for_player(player, terminal_id, task["difficulty"])
+        player["active_challenge"] = {
+            "terminal_id": terminal_id,
+            "challenge": challenge,
+            "opened_at": now(),
+        }
         role_bonus = bool(challenge["role"] and player["specialty"] == challenge["role"])
+        action = "Attack" if player_attacks_system(player) else "Repair"
+        bonus_info = specialty_bonus_info(player, challenge)
         set_player_activity(player, "fixing")
         await send(
             websocket,
@@ -701,13 +1175,14 @@ async def handle_message(websocket, player_id, message):
                 "type": "task_opened",
                 "kind": "task",
                 "terminal_id": terminal_id,
-                "title": challenge["title"],
+                "title": f"{action} {task['system_name']}",
                 "category": challenge["category"],
                 "difficulty": challenge["difficulty"],
                 "question": challenge["question"],
                 "options": challenge["options"],
                 "hint": challenge["hint"] if role_bonus else "",
                 "role_bonus": role_bonus,
+                "specialty_bonus": bonus_info,
             },
         )
 
@@ -717,26 +1192,29 @@ async def handle_message(websocket, player_id, message):
         set_player_activity(player, "")
         if terminal_id == "recovery_task":
             if not recovery_task["active"] or not recovery_in_range(player):
-                await send_error(websocket, "Recovery task is no longer available.")
+                await send_error(websocket, "Recovery system is no longer available.")
                 return
-            if player.get("life_state") != "alive":
-                await send_error(websocket, "Only living players can recover a beacon.")
+            if player.get("life_state") != "alive" or player.get("social_role") != "crewmate":
+                await send_error(websocket, "Only living defenders can recover a beacon.")
+                return
+            if player.get("has_revive_beacon"):
+                await send_error(websocket, "You already carry a Recovery Beacon.")
                 return
             correct = answer_matches(RECOVERY_CHALLENGE, answer)
             if correct:
                 recovery_task["active"] = False
                 recovery_task["holder"] = player_id
                 player["has_revive_beacon"] = True
-            else:
-                breach_meter = min(100, breach_meter + 5)
             await send(
                 websocket,
                 {
                     "type": "task_result",
                     "terminal_id": terminal_id,
                     "correct": correct,
-                    "message": "Revive Beacon acquired!" if correct else "Wrong answer. Breach increased by 5.",
+                    "message": "Revive Beacon acquired!" if correct else "Wrong answer. No beacon acquired.",
+                    "correct_answer": RECOVERY_CHALLENGE["answers"][0],
                     "explanation": RECOVERY_CHALLENGE["explanation"],
+                    "relevance": "Forensics artifacts help responders recover evidence, trace user actions, and restore operations after compromise.",
                 },
             )
             return
@@ -744,50 +1222,51 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Unknown terminal.")
             return
         task = tasks[terminal_id]
-        if not player_can_attempt_task(player) or task["completed"]:
-            await send_error(websocket, "That task is no longer available.")
+        if not player_can_attempt_task(player):
+            await send_error(websocket, "That system is no longer available to you.")
             return
-        if task_cooldown_remaining(task):
-            await send_error(websocket, "That task is cooling down.")
+        if not system_available_for_player(player, task):
+            if player_attacks_system(player):
+                await send_error(websocket, "That system is already at 0%.")
+            else:
+                await send_error(websocket, "That system is already restored.")
+            return
+        cooldown_remaining = task_cooldown_for_player(player, task)
+        if cooldown_remaining:
+            action = "attack" if player_attacks_system(player) else "repair"
+            await send_error(websocket, f"That {action} is locked for {cooldown_remaining}s.")
             return
         if not terminal_in_range(player, terminal_id):
             await send_error(websocket, "You moved too far from the terminal.")
             return
 
-        challenge = get_challenge(terminal_id, task["difficulty"])
-        correct = answer_matches(challenge, answer)
-        role_bonus = bool(challenge["role"] and player["specialty"] == challenge["role"])
-        penalty = 5 if role_bonus else 10
-        contributes = player_contributes_progress(player)
-        if correct and contributes:
-            task["completed"] = True
-            task["awarded_fragment"] = challenge["fragment"]
-            if challenge["fragment"] not in known_fragments:
-                known_fragments.append(challenge["fragment"])
-            breach_meter = max(0, breach_meter - 10)
-        elif correct:
-            pass
-        elif contributes:
-            task["cooldown_until"] = now() + TASK_COOLDOWN_SECONDS
-            breach_meter = min(100, breach_meter + penalty)
+        session = player.get("active_challenge") or {}
+        if session.get("terminal_id") == terminal_id:
+            challenge = session.get("challenge") or get_challenge(terminal_id, task["difficulty"])
         else:
-            pass
+            challenge = get_challenge(terminal_id, task["difficulty"])
+        correct = answer_matches(challenge, answer)
+        record_learning_result(player, terminal_id, challenge, correct)
+        player["active_challenge"] = None
+        if correct:
+            result_message = apply_system_success(player, task, challenge)
+        elif player.get("life_state") == "alive":
+            start_task_cooldown_for_player(player, task)
+            action = "attack" if player_attacks_system(player) else "repair"
+            result_message = f"Wrong answer. {action.title()} locked for {TASK_COOLDOWN_SECONDS}s."
+        else:
+            result_message = "Ghost answer was wrong. No lab penalty applied."
+        check_win_loss()
         await send(
             websocket,
             {
                 "type": "task_result",
                 "terminal_id": terminal_id,
                 "correct": correct,
-                "message": (
-                    "Fragment recovered!"
-                    if correct and contributes
-                    else "Ghost solved it. No team progress gained."
-                    if correct
-                    else f"Wrong answer. Task disabled for {TASK_COOLDOWN_SECONDS}s."
-                    if contributes
-                    else "Ghost answer was wrong. No team penalty applied."
-                ),
+                "message": result_message,
+                "correct_answer": challenge["answer"],
                 "explanation": challenge["explanation"],
+                "relevance": challenge["relevance"],
             },
         )
 
@@ -796,7 +1275,10 @@ async def handle_message(websocket, player_id, message):
             return
         set_player_activity(player, "")
         if not player_contributes_progress(player):
-            await send_error(websocket, "Only living crewmates can submit the final flag.")
+            await send_error(websocket, "Only living defenders can submit the final flag.")
+            return
+        if not core_unlocked():
+            await send_error(websocket, "Restore all infrastructure systems first.")
             return
         if not terminal_in_range(player, "terminal_core"):
             await send_error(websocket, "Move closer to the Exit Gate.")
@@ -804,48 +1286,115 @@ async def handle_message(websocket, player_id, message):
         submitted = str(message.get("flag", "")).strip()
         if submitted == FINAL_FLAG:
             set_game_over("win", "crewmate_win")
-            await send(websocket, {"type": "task_result", "terminal_id": "terminal_core", "correct": True, "message": "Flag accepted!"})
+            await send(
+                websocket,
+                {
+                    "type": "task_result",
+                    "terminal_id": "terminal_core",
+                    "correct": True,
+                    "message": "Flag accepted. Lab restored!",
+                    "correct_answer": FINAL_FLAG,
+                    "explanation": "The final flag proves every infrastructure system was restored and the lab is operational.",
+                    "relevance": "Final validation is common in incident response: teams confirm recovery before returning systems to production.",
+                },
+            )
         else:
             breach_meter = min(100, breach_meter + 5)
-            await send(websocket, {"type": "task_result", "terminal_id": "terminal_core", "correct": False, "message": "Wrong flag. Breach increased by 5."})
+            await send(
+                websocket,
+                {
+                    "type": "task_result",
+                    "terminal_id": "terminal_core",
+                    "correct": False,
+                    "message": "Wrong flag. System integrity reduced by 5.",
+                    "correct_answer": "Recover all fragments to assemble the final flag.",
+                    "explanation": "The submitted flag did not match the restored infrastructure evidence.",
+                    "relevance": "Validation prevents teams from declaring recovery before critical evidence and service checks are complete.",
+                },
+            )
 
     elif message_type == "kill":
-        if game_status != "playing" or player.get("social_role") != "impostor" or player.get("life_state") != "alive":
-            return
-        remaining = KILL_COOLDOWN_SECONDS - (now() - player.get("last_kill_at", 0))
-        if remaining > 0:
-            await send_error(websocket, f"Kill cooldown: {int(remaining)}s.")
-            return
-        target = nearest_kill_target(player, message.get("target_id"))
-        if not target:
-            await send_error(websocket, "No crewmate in kill range.")
-            return
-        kill_player(target)
-        player["last_kill_at"] = now()
-        check_win_loss()
+        await send_error(websocket, "Direct defender elimination is disabled. Use attacker abilities.")
 
     elif message_type == "cancel_interaction":
         set_player_activity(player, "")
+        player["active_challenge"] = None
 
-    elif message_type == "sabotage_task":
+    elif message_type == "use_ability":
         if game_status != "playing" or player.get("social_role") != "impostor" or player.get("life_state") != "alive":
             return
-        remaining = SABOTAGE_COOLDOWN_SECONDS - (now() - player.get("last_sabotage_at", 0))
-        if remaining > 0:
-            await send_error(websocket, f"Sabotage cooldown: {int(remaining)}s.")
+        ability = str(message.get("ability", "")).upper()
+        if ability not in ATTACKER_ABILITIES:
+            await send_error(websocket, "Unknown attacker ability.")
             return
-        terminal_id = message.get("terminal_id")
-        if terminal_id not in tasks:
-            await send_error(websocket, "Unknown task to sabotage.")
+        cost = ATTACKER_ABILITIES[ability]["cost"]
+        if player.get("attack_points", 0) < cost:
+            await send_error(websocket, f"{ability} needs {cost} Attack Point(s).")
             return
-        task = tasks[terminal_id]
-        if task["completed"]:
-            await send_error(websocket, "Completed tasks cannot be sabotaged.")
+        cooldown_remaining = ability_cooldown_remaining(player, ability)
+        if cooldown_remaining:
+            await send_error(websocket, f"{ability} cooldown: {cooldown_remaining}s.")
             return
-        task["difficulty"] = next_difficulty(task["difficulty"])
-        task["sabotaged"] = True
-        player["last_sabotage_at"] = now()
-        manual_disabled_until = now() + MANUAL_DISABLE_SECONDS
+
+        if ability == "BLACKOUT":
+            target = nearest_defender(player, message.get("target_id"))
+            if not target:
+                await send_error(websocket, "No living defender available for BLACKOUT.")
+                return
+            ability_blackouts[target["id"]] = now() + BLACKOUT_DURATION_SECONDS
+            result_message = f"BLACKOUT launched on {target['name']}."
+
+        elif ability == "FALSE_ALERT":
+            candidates = healthy_system_ids()
+            if not candidates:
+                await send_error(websocket, "No healthy system available for FALSE_ALERT.")
+                return
+            terminal_id = random.choice(candidates)
+            task = tasks[terminal_id]
+            task["health"] = min(task["health"], 25)
+            task["sabotaged"] = True
+            sync_task_health(task)
+            remove_fragment_if_unrestored(task)
+            sync_breach_meter_to_systems()
+            check_win_loss()
+            result_message = f"FALSE_ALERT forced {task['system_name']} into CRITICAL at {task['health']}%."
+
+        else:
+            terminal_id = message.get("terminal_id")
+            if terminal_id not in tasks:
+                await send_error(websocket, "Choose a valid infrastructure system.")
+                return
+            task = tasks[terminal_id]
+            if task["health"] <= 0:
+                await send_error(websocket, "That system is already at 0%.")
+                return
+            attack_bonus = player.get("attack_bonus", 0)
+            malware_damage = MALWARE_DAMAGE + attack_bonus
+            task["health"] -= malware_damage
+            task["sabotaged"] = True
+            sync_task_health(task)
+            remove_fragment_if_unrestored(task)
+            sync_breach_meter_to_systems()
+            check_win_loss()
+            player["attack_bonus"] = 0
+            result_message = (
+                f"MALWARE_INJECTION dealt {malware_damage} damage and reduced {task['system_name']} "
+                f"to {task['health']}%."
+            )
+
+        player["attack_points"] -= cost
+        player.setdefault("ability_cooldowns", {})[ability] = now() + ABILITY_COOLDOWN_SECONDS
+        await send(
+            websocket,
+            {
+                "type": "ability_result",
+                "ability": ability,
+                "message": result_message,
+            },
+        )
+
+    elif message_type == "sabotage_task":
+        await send_error(websocket, "Use MALWARE_INJECTION from attacker abilities.")
 
     elif message_type == "call_meeting":
         await send_error(websocket, "Meetings are disabled in this build.")
@@ -854,27 +1403,30 @@ async def handle_message(websocket, player_id, message):
         await send_error(websocket, "Meetings are disabled in this build.")
 
     elif message_type == "revive":
-        if game_status != "playing" or player.get("life_state") != "alive" or not player.get("has_revive_beacon"):
+        if (
+            game_status != "playing"
+            or player.get("life_state") != "alive"
+            or player.get("social_role") != "crewmate"
+            or not player.get("has_revive_beacon")
+        ):
             return
         target = players.get(message.get("target_id")) or nearest_ghost(player)
         if (
             not target
-            or target.get("life_state") not in ("ghost", "angel")
+            or target.get("social_role") != "crewmate"
+            or target.get("life_state") not in ("ghost", "angel", "ghost_crewmate")
             or distance(player, target) > REVIVE_RANGE
         ):
-            await send_error(websocket, "No ghost in revive range.")
+            await send_error(websocket, "No eliminated defender in revive range.")
             return
-        if player.get("social_role") == "impostor":
-            target["life_state"] = "ghost_crewmate"
-            target["alive"] = False
-        else:
-            target["life_state"] = "alive"
-            target["alive"] = True
-            target["social_role"] = "crewmate"
+        target["life_state"] = "alive"
+        target["alive"] = True
+        target["social_role"] = "crewmate"
         player["has_revive_beacon"] = False
         recovery_task["holder"] = None
         recovery_task["next_spawn_at"] = now() + RECOVERY_INTERVAL_SECONDS
         bodies.pop(target["id"], None)
+        await send(websocket, {"type": "ability_result", "ability": "REVIVE_BEACON", "message": f"{target['name']} revived."})
 
     elif message_type == "angel_hint":
         if player.get("life_state") not in ("ghost", "angel"):
@@ -887,7 +1439,7 @@ async def handle_message(websocket, player_id, message):
             and point_distance(player, TERMINALS[terminal_id]) <= ANGEL_HINT_RANGE
         ]
         if not nearby:
-            await send_error(websocket, "No active task nearby for an angel hint.")
+            await send_error(websocket, "No active system nearby for an angel hint.")
             return
         terminal_id = nearby[0]
         challenge = get_challenge(terminal_id, tasks[terminal_id]["difficulty"])
@@ -918,8 +1470,12 @@ async def connection_handler(websocket):
         "joined": False,
         "difficulty_vote": "",
         "has_revive_beacon": False,
-        "last_kill_at": 0,
         "last_sabotage_at": 0,
+        "attack_points": 0,
+        "attack_bonus": 0,
+        "ability_cooldowns": {},
+        "learning_profile": {},
+        "active_challenge": None,
         "activity": "",
     }
     clients[player_id] = websocket
@@ -985,6 +1541,10 @@ async def main():
     import websockets
 
     print(f"BREACH server listening on ws://{SERVER_HOST}:{SERVER_PORT}")
+    if OPENAI_API_KEY:
+        print(f"Adaptive OpenAI challenges enabled with model {OPENAI_MODEL}")
+    else:
+        print("Adaptive OpenAI challenges disabled; using local randomized questions")
     async with websockets.serve(connection_handler, SERVER_HOST, SERVER_PORT):
         await broadcast_loop()
 

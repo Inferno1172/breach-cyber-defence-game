@@ -1,11 +1,27 @@
-# BREACH: Insider Threat MVP
+# BREACH: Cyber Lab Defense MVP
 
-A small real-time multiplayer cybersecurity social deduction prototype built
-with Pygame, `asyncio`, and WebSockets.
+A small real-time multiplayer Cyber Defense Lab Simulator built with Pygame,
+`asyncio`, and WebSockets.
 
 The server remains authoritative: clients only send movement and action
-requests. The server validates tasks, kills, revives, sabotage, flag
-submissions, collisions, cooldowns, and win/loss state.
+requests. The server validates repairs, attacks, ability effects, system
+health, collisions, cooldowns, and win/loss state.
+
+The facility is a cybersecurity research lab. Defenders repair systems,
+recover infrastructure, and restore the lab to 100%. The attacker disrupts
+systems, launches cyber attacks, and tries to reduce system integrity to 0%.
+
+The three infrastructure systems are:
+
+- Data Center: Python Basics
+- Network Core: Pwn / binary exploitation
+- Power Grid: Reverse Engineering
+
+Each system has server-owned health from 0-100. Defender challenge successes
+increase system health by 10 by default. Attacker challenge successes award
+Attack Points, which are spent on abilities that disrupt or damage systems.
+Defenders receive defense/repair questions for the selected system; attackers
+receive attack/offense questions for that same system.
 
 ## Setup
 
@@ -25,47 +41,80 @@ python client.py localhost
 python client.py localhost
 ```
 
+Optional adaptive AI questions:
+
+```powershell
+notepad .env
+python server.py
+```
+
+Create `breach_mvp/.env` if it does not exist, then put your real key in
+`OPENAI_API_KEY`. If no API key is set, the server uses local randomized
+questions instead.
+
 Flow:
 
 1. Enter a name.
 2. Choose a cybersecurity specialty with `1`, `2`, or `3`.
 3. Press `Space` in the lobby when ready.
 4. Vote for difficulty with `1` Easy, `2` Medium, or `3` Hard.
-5. The server shows vote results, randomly resolves ties, assigns 1 impostor,
+5. The server shows vote results, randomly resolves ties, assigns 1 attacker,
    and starts the round.
 
 ## Controls
 
 - Move: `WASD` or arrow keys
-- Interact with task / recovery task / Exit Gate: `E`
-- Actions help: `Tab` or click the Actions button above Manual
+- Repair or attack nearby system: `E`
 - Manual: `F1` or click the bottom-right Manual button
-- Impostor kill: `K` when a crewmate is close enough
-- Impostor sabotage menu: `X`, then choose an unfinished task with `1-9`
-- Revive nearby ghost with beacon: `V`
-- Ghost hint near active task: `H`
+- Attacker abilities: `X`, then spend Attack Points with `1-3`
 - Reset after game over: `R`
 
 ## Vertical Slice Features
 
-- Player-chosen specialties: Python Engineer, Cryptographer, Network Analyst
-- Server-assigned social roles: Crewmate or Impostor
-- Killed crewmates become Ghosts
-- Ghosts can still attempt tasks, but ghost completions do not recover
-  fragments or increase global progress
-- Modular MCQ task challenges with categories, difficulty, options, answers,
-  explanations, hints, and flag fragments
-- Task failures disable that task for 30 seconds
-- Completed standard tasks recover flag fragments
-- Final flag is submitted at the Core Server / Exit Gate
-- Wrong flag submissions add 5 breach
-- Impostor can kill living crewmates with a cooldown
-- Impostor can sabotage unfinished tasks by raising their difficulty
-- Sabotage temporarily disables the in-game manual
-- Recovery tasks spawn revive beacons
-- Crewmate revive returns a ghost as a living crewmate
-- Impostor revive returns a ghost as a ghost crewmate
-- In-game handbook is generated from challenge metadata
+- Player-chosen specialties: Python Engineer, Cryptographer, Network Analyst.
+  Each specialty can be selected by only one player per lobby.
+- Server-assigned social roles: Defender or Attacker
+- Modular MCQ repair challenges with categories, difficulty, options, answers,
+  explanations, hints, and learning notes
+- Questions are generated fresh per opened task. With `OPENAI_API_KEY`, the
+  server asks the model for adaptive questions based on recent misses; without
+  a key, it uses local randomized variants.
+- Question domains match the hackathon brief:
+  - Data Center: Python Basics for secure automation and Python attack mistakes
+  - Network Core: Pwn / binary exploitation for service hardening and exploit tooling
+  - Power Grid: Reverse Engineering for firmware/control-flow repair and bypass tracing
+- After each challenge, players see the correct answer, explanation, and
+  real-world cybersecurity relevance
+- Repair and attack cooldowns are tracked separately, so the other side can
+  immediately contest the same system
+- Defenders win when Data Center, Network Core, and Power Grid all reach 100%
+- Attackers win when Data Center, Network Core, and Power Grid all reach 0%
+- Attacker challenges award Attack Points instead of direct damage
+- Attacker can spend Attack Points on BLACKOUT, FALSE_ALERT, and
+  MALWARE_INJECTION
+- Specialties add +5 on matching challenges:
+  - Python Engineer: programming repair or attack bonus
+  - Cryptographer: pwn repair or attack bonus
+  - Network Analyst: reverse-engineering repair or attack bonus
+- In-game manual explains the current lab status, core loop, and attacker
+  abilities
+
+Compatibility note: the internal JSON protocol still uses legacy values such
+as `crewmate`, `impostor`, `crewmate_win`, and `impostor_win`. These wire values
+are intentionally unchanged for networking compatibility.
+
+## Attacker Abilities
+
+- BLACKOUT costs 1 Attack Point and darkens one defender screen for 5 seconds.
+- FALSE_ALERT costs 2 Attack Points and forces a healthy system into critical health.
+- MALWARE_INJECTION costs 3 Attack Points and reduces a chosen system by 15 health.
+
+The server owns Attack Point balances, ability cooldowns, target selection,
+system health changes, and active effects. Clients only render the effects the
+server sends.
+
+Matching attacker challenge bonuses are banked as extra malware damage and are
+spent on the next MALWARE_INJECTION.
 
 ## LAN Test
 

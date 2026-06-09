@@ -10,10 +10,10 @@ Do not let this become a noisy changelog.
 Do not store secrets, local-only credentials, or personal notes here.
 
 ## Current Project Shape
-BREACH is a real-time multiplayer cybersecurity social deduction MVP.
+BREACH is a real-time multiplayer Cyber Defense Lab Simulator MVP.
 The client is a Pygame UI and input loop.
 The server is authoritative and runs on asyncio WebSockets.
-The server validates movement, tasks, kills, revives, sabotage, flags, and game end.
+The server validates movement, tasks, system health, abilities, cooldowns, and game end.
 Clients send requests and render public state.
 The default server port is `8765`.
 The local test target is three players.
@@ -26,10 +26,9 @@ Tension comes from constraints, not confusing rules.
 Players should see why a choice worked or failed.
 Every action should have a readable cost, risk, or cooldown.
 Cybersecurity flavor should support play, not bury it.
-Social deduction should create suspicion through action windows.
-Crewmate progress should feel cooperative and fragile.
-Impostor pressure should be disruptive without becoming arbitrary.
-Ghost play should keep eliminated players meaningfully involved.
+The hackathon demo loop should be fast to explain.
+Defender progress should feel cooperative and visible.
+Attacker pressure should come from E challenges and X abilities.
 Failures should teach the player what changed.
 
 ## Core Loop
@@ -37,30 +36,37 @@ Players enter a name and choose a cybersecurity specialty.
 Players ready up in the lobby.
 The group votes for easy, medium, or hard difficulty.
 The server randomly resolves tied difficulty votes.
-The server assigns one impostor when the round starts.
-Crewmates solve terminal tasks for flag fragments.
-The Exit Gate/Core Server accepts the final flag.
-Impostors kill, sabotage tasks, and slow information flow.
-Ghosts may attempt tasks but do not advance team progress.
-Recovery tasks can grant revive beacons.
-The round ends by flag success, no living crewmates, timeout, or full breach.
+The server assigns one attacker when the round starts.
+Defenders press E at systems to solve challenges and restore health.
+Attackers press E at systems to solve challenges and earn Attack Points.
+Attackers press X to spend Attack Points on abilities.
+Defenders win when all systems reach 100 health.
+Attackers win when all systems reach 0 health.
+The demo client intentionally exposes only the simple E and X action loop.
+Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
+After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
+Data Center questions focus on Python Basics.
+Network Core questions focus on Pwn / binary exploitation.
+Power Grid questions focus on Reverse Engineering.
+Each system should have both Defender repair/defense questions and Attacker offense questions.
 
 ## Roles And States
 Specialties are player-chosen: Python Engineer, Cryptographer, Network Analyst.
-Social roles are server-assigned: crewmate or impostor.
-Life states include lobby, alive, ghost, angel, and ghost_crewmate.
+Each specialty is unique in the lobby; the server rejects duplicate specialty selection.
+Visible roles are Defender and Attacker.
+Wire roles remain legacy `crewmate` and `impostor` for compatibility.
+Life states include lobby and alive for the current demo surface.
 Do not confuse `role`, `specialty`, `social_role`, and `life_state`.
-Specialty controls task hints and player color.
-Social role controls impostor abilities and crewmate progress.
-Life state controls movement, voting, task contribution, and revive behavior.
-Alive crewmates are the only players who recover standard task fragments.
-Only living crewmates can submit the final flag.
-Impostors can revive ghosts into ghost crewmates.
+Specialty controls bonus text, matching challenge bonuses, and player color.
+Social role controls whether E repairs health or earns Attack Points.
+Life state controls movement, voting, and task eligibility.
+Living defenders are the only players who repair systems.
+Living attackers are the only players who earn and spend Attack Points.
 
 ## Server Authority
 `server.py` owns authoritative game state.
 Do not make the client decide task completion.
-Do not make the client decide kills, revives, cooldowns, or win/loss.
+Do not make the client decide health, Attack Points, cooldowns, ability effects, or win/loss.
 Validate every inbound WebSocket message by type and state.
 Keep server messages structured as JSON dictionaries.
 Use explicit message types.
@@ -80,21 +86,17 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
-Use modal overlays for task, manual, action, sabotage, and game-over panels.
+Use modal overlays for task, lab guide, attacker abilities, and game-over panels.
 Avoid letting overlapping panels fight for the same input.
 
 ## Input Map
 WASD or arrow keys move.
 Enter joins, submits text answers, or submits flags.
 Space toggles lobby ready.
-Number keys choose specialty, vote difficulty, answer MCQs, or choose sabotage targets.
-E interacts with tasks, recovery tasks, and the Exit Gate.
-F1 opens the cyber handbook unless manual sabotage blocks it.
-Tab opens the actions panel.
-K requests an impostor kill.
-X opens or closes the sabotage menu for impostors.
-V requests revive on a nearby ghost.
-H requests a ghost or angel task hint.
+Number keys choose specialty, vote difficulty, answer MCQs, or choose ability targets.
+E interacts with Data Center, Network Core, Power Grid, and Lab Control.
+F1 opens the Lab Guide.
+X opens or closes the attacker ability menu for attackers.
 R resets after game over.
 Escape closes the most local open panel first.
 
@@ -110,8 +112,8 @@ Avoid marketing-page composition.
 Use color as state language first.
 Green means progress or active success.
 Yellow means warning, available action, or unresolved status.
-Red means danger, sabotage, error, death, or breach.
-Orange marks recovery and sabotage-adjacent systems.
+Red means danger, attack pressure, error, or outage.
+Orange marks attacker abilities and warning states.
 Do not rely on color alone when text can clarify state.
 
 ## Rendering And Sprites
@@ -137,7 +139,6 @@ Preserve facing direction when flipping sprites.
 Client movement sends clamped deltas at a throttled cadence.
 Server movement clamps player positions to configured bounds.
 Alive players collide with terminal rectangles.
-Ghost-like states can pass through terminal blockers.
 Collision geometry is defined from terminal size and padding in `config.py`.
 Do not duplicate collision constants in client code.
 Adjust map layout through `config.py`.
@@ -150,11 +151,19 @@ Challenge records include title, category, prompt, options, answers, explanation
 `get_challenge()` normalizes challenge shape for server use.
 `answer_matches()` is the comparison path for answers.
 MCQ numeric keys map to answer letters in the client.
-Role bonus hints depend on player specialty matching challenge role.
-Wrong living-crewmate answers trigger task cooldown and breach increase.
-Ghost answers do not increase progress or penalize the team.
-Completed living-crewmate tasks award flag fragments.
-The in-game handbook is generated from challenge metadata.
+Role bonus text depends on player specialty matching challenge role.
+Wrong living-player answers trigger a side-specific cooldown.
+Defender success increases system health.
+Attacker success awards Attack Points and may bank bonus malware damage.
+The in-game Lab Guide is static demo guidance, not a generated challenge handbook.
+Normal repair success is tuned for demo pacing, currently 10 health before specialty bonuses.
+Questions should vary per task open.
+If `OPENAI_API_KEY` exists, the server may generate adaptive questions through the OpenAI Responses API.
+The server loads `breach_mvp/.env` before reading `OPENAI_API_KEY` and `OPENAI_MODEL`.
+Keep real keys out of git; `.env` should stay ignored.
+If no API key exists or generation fails, the server falls back to local randomized questions.
+Learning/adaptation state belongs on the server per player and resets each new game.
+OpenAI prompts must include the player side, target system, and domain focus.
 When adding a challenge, update metadata rather than hard-coding UI copy.
 
 ## Difficulty And Progression
@@ -162,36 +171,29 @@ Difficulties are defined in `config.DIFFICULTIES`.
 Difficulty voting happens after all lobby players are ready.
 Tied votes are resolved randomly by the server.
 Standard tasks start at selected difficulty.
-Impostor sabotage raises an unfinished task to the next difficulty.
-Completed tasks contribute to `global_progress`.
-Core unlock depends on collecting all normal task fragments.
-The final flag is configured as `FINAL_FLAG`.
-Do not expose hidden fragments or the full flag through normal client UI.
+Each infrastructure system starts with server-owned health.
+System health drives `global_progress`.
+Core unlock depends on restoring all systems.
+The final flag path is legacy compatibility and not part of the demo loop.
 Keep public state limited to intended shared information.
 
-## Impostor Systems
-Impostors can kill nearby living crewmates.
-Kill range and cooldown live in `config.py`.
-Killed players become ghosts and leave body markers.
-Impostors can sabotage unfinished tasks.
-Sabotage increases task difficulty and temporarily disables the manual.
-Sabotage cooldown and manual disable duration live in `config.py`.
-The sabotage menu should list only unfinished tasks.
-Completed tasks cannot be sabotaged.
-Do not allow impostor abilities outside active playing state.
-Server validation must reject invalid targets and cooldown violations.
+## Attacker Ability System
+Attackers press E at systems to complete attack challenges.
+Attack challenge success awards Attack Points.
+Attack Points are spent from the X ability menu.
+BLACKOUT costs 1 point and darkens a defender screen.
+FALSE_ALERT costs 2 points and forces a healthy system to critical health.
+MALWARE_INJECTION costs 3 points and damages a chosen system.
+Matching attacker specialty bonuses bank extra malware damage.
+Do not allow attacker abilities outside active playing state.
+Server validation must reject invalid targets, missing points, and cooldown violations.
 
-## Ghost And Recovery Systems
-Recovery tasks spawn on a timer from `RECOVERY_INTERVAL_SECONDS`.
-Recovery task location and label live in `RECOVERY_TASK`.
-A correct recovery answer grants a revive beacon.
-A player can hold at most one active revive beacon.
-Revive range lives in `REVIVE_RANGE`.
-Crewmate revive returns a ghost as alive crewmate.
-Impostor revive returns a ghost as ghost_crewmate.
-Ghost and angel hints use `ANGEL_HINT_RANGE`.
-Hint requests should reveal only nearby active task hints.
-Keep eliminated players useful without letting ghosts win tasks alone.
+## Dormant Legacy Systems
+Some legacy server handlers remain for compatibility and low-risk refactoring.
+Direct defender elimination is disabled and rejected server-side.
+Recovery, body, meeting, and hint systems are not exposed by the demo client.
+Do not re-add K, V, H, Tab, body markers, or recovery prompts to the client unless the demo scope changes.
+Prefer hiding legacy systems over deleting large server sections during hackathon stabilization.
 
 ## Meetings
 Meeting helpers exist in `server.py`.
@@ -214,8 +216,9 @@ Keep server and client imports aligned with config changes.
 ## Protocol Notes
 Important inbound client messages include `state_update`, `task_opened`, `task_result`, `hint`, `error`, and `game_over`.
 Important outbound messages include `join`, `select_role`, `ready`, `difficulty_vote`, `move`, and `interact`.
-Other outbound messages include `submit_answer`, `submit_flag`, `kill`, `sabotage_task`, `revive`, `angel_hint`, and `reset_game`.
-Task popups use `kind` values such as `task`, `recovery`, and `flag`.
+Other active outbound messages include `submit_answer`, `submit_flag`, `use_ability`, and `reset_game`.
+Legacy outbound handlers such as `kill`, `sabotage_task`, `revive`, and `angel_hint` should stay hidden from the demo client.
+Task popups use `kind` values such as `task` and `flag`.
 Keep protocol changes backward-consistent within the current client and server.
 If adding a message type, update both endpoint handling and UI feedback.
 If changing a payload shape, update render code and serialization together.

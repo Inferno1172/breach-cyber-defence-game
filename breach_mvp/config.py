@@ -20,8 +20,14 @@ MIN_PLAYERS = 3
 PRESSURE_PAD_RADIUS = 38
 DIFFICULTIES = ("easy", "medium", "hard")
 TASK_COOLDOWN_SECONDS = 30
-KILL_RANGE = 55
-KILL_COOLDOWN_SECONDS = 30
+SYSTEM_START_HEALTH = 50
+SYSTEM_HEALTH_DELTA = 10
+SPECIALTY_BONUS = 5
+REPAIR_BEACON_CHANCE = 0.0
+ATTACK_POINT_REWARD = 1
+ABILITY_COOLDOWN_SECONDS = 8
+BLACKOUT_DURATION_SECONDS = 5
+MALWARE_DAMAGE = 15
 SABOTAGE_COOLDOWN_SECONDS = 180
 MANUAL_DISABLE_SECONDS = 20
 MEETING_DURATION_SECONDS = 45
@@ -49,19 +55,19 @@ SPAWN_POINTS = (
 
 TERMINALS = {
     "terminal_python": {
-        "label": "Python Terminal",
+        "label": "Data Center",
         "x": 150,
         "y": 250,
         "color": (70, 150, 255),
     },
     "terminal_crypto": {
-        "label": "Crypto Terminal",
+        "label": "Network Core",
         "x": 450,
         "y": 250,
         "color": (190, 100, 255),
     },
     "terminal_network": {
-        "label": "Network Terminal",
+        "label": "Power Grid",
         "x": 750,
         "y": 250,
         "color": (70, 220, 150),
@@ -79,6 +85,12 @@ NORMAL_TERMINALS = (
     "terminal_crypto",
     "terminal_network",
 )
+
+INFRASTRUCTURE_SYSTEMS = {
+    "terminal_python": "Data Center",
+    "terminal_crypto": "Network Core",
+    "terminal_network": "Power Grid",
+}
 
 ROLE_COLORS = {
     "Python Engineer": (70, 150, 255),

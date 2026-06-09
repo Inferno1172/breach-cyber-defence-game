@@ -1,3 +1,6 @@
+import random
+
+
 CHALLENGES = {
     "terminal_python": {
         "role": "Python Engineer",
@@ -132,6 +135,33 @@ CHALLENGES = {
     },
 }
 
+TERMINAL_TOPICS = {
+    "terminal_python": {
+        "role": "Python Engineer",
+        "category": "Python Basics",
+        "system": "Data Center",
+        "track": "python basics",
+        "defender_focus": "repairing Python automation, validation, and log-processing scripts",
+        "attacker_focus": "spotting Python mistakes attackers abuse, such as unsafe eval, leaked secrets, and unsafe deserialization",
+    },
+    "terminal_crypto": {
+        "role": "Cryptographer",
+        "category": "Pwn / Binary Exploitation",
+        "system": "Network Core",
+        "track": "pwn",
+        "defender_focus": "hardening network-facing binaries with bounds checks, canaries, NX, and safer input handling",
+        "attacker_focus": "understanding netcat, pwntools, payload packing, and exploit primitives against services",
+    },
+    "terminal_network": {
+        "role": "Network Analyst",
+        "category": "Reverse Engineering",
+        "system": "Power Grid",
+        "track": "reverse engineering",
+        "defender_focus": "reverse-engineering control logic to validate safe firmware and restore operations",
+        "attacker_focus": "tracing branches, string checks, and XOR gates to understand bypass paths",
+    },
+}
+
 RECOVERY_CHALLENGE = {
     "id": "recovery_forensics",
     "title": "Recovery Beacon Trace",
@@ -144,6 +174,18 @@ RECOVERY_CHALLENGE = {
     "hint": "Look for metadata left by the operating system.",
     "fragment": None,
 }
+
+
+def relevance_for(challenge_role, category):
+    if challenge_role == "Python Engineer":
+        return "Programming fluency helps defenders inspect automation, logs, and repair scripts during real incidents."
+    if challenge_role == "Cryptographer":
+        return "Pwn fundamentals help teams understand how network services fail and how mitigations stop binary exploitation."
+    if challenge_role == "Network Analyst":
+        return "Reverse-engineering logic helps analysts understand suspicious binaries and recover trusted system behavior."
+    if category == "Forensics":
+        return "Forensics artifacts help responders recover evidence, trace user actions, and restore operations after compromise."
+    return "This skill supports practical cybersecurity investigation and system recovery."
 
 
 def get_challenge(terminal_id, difficulty):
@@ -161,8 +203,312 @@ def get_challenge(terminal_id, difficulty):
         "answers": details["answers"],
         "answer": details["answers"][0],
         "explanation": details["explanation"],
+        "relevance": relevance_for(challenge["role"], details["category"]),
         "hint": details["hint"],
         "fragment": details["fragment"],
+    }
+
+
+def shuffled_options(correct, distractors):
+    options = [str(correct)] + [str(value) for value in distractors if str(value) != str(correct)]
+    options = options[:4]
+    random.shuffle(options)
+    answer_index = options.index(str(correct))
+    answer_letter = chr(ord("a") + answer_index)
+    return options, [str(correct), answer_letter, str(answer_index + 1)]
+
+
+def generated_python_challenge(difficulty, action):
+    if action == "attack":
+        if difficulty == "easy":
+            secret_name = random.choice(("API_KEY", "DB_PASSWORD", "TOKEN"))
+            correct = f"printing {secret_name} to logs"
+            options, answers = shuffled_options(
+                correct,
+                ["using len(events)", "opening a file with with", "checking if a list is empty"],
+            )
+            return {
+                "title": "Python Secret Leak",
+                "question": f"Which Python mistake could help an attacker steal a Data Center {secret_name}?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": f"Secrets such as {secret_name} should not be printed or logged because logs are often widely accessible.",
+                "hint": "Look for the option that exposes sensitive data.",
+                "concept": "secret handling",
+            }
+        if difficulty == "medium":
+            correct = "eval(user_input)"
+            options, answers = shuffled_options(
+                correct,
+                ["int(user_input)", "len(user_input)", "user_input.strip()"],
+            )
+            return {
+                "title": "Unsafe Eval",
+                "question": "Which Python pattern can let attacker-controlled input run code in a Data Center script?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "eval() executes text as Python code, so attacker-controlled input can become command execution.",
+                "hint": "One option executes text as code.",
+                "concept": "unsafe eval",
+            }
+        correct = "pickle.loads(untrusted_bytes)"
+        options, answers = shuffled_options(
+            correct,
+            ["json.loads(api_response)", "base64.b64decode(blob)", "hashlib.sha256(data).hexdigest()"],
+        )
+        return {
+            "title": "Unsafe Deserialization",
+            "question": "Which Python call is dangerous when the Data Center receives bytes from an untrusted user?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "pickle can execute code during deserialization, so untrusted pickle data is a serious risk.",
+            "hint": "Pick the deserializer known for executing Python objects.",
+            "concept": "unsafe deserialization",
+        }
+
+    if difficulty == "easy":
+        count = random.randint(3, 7)
+        values = [random.choice(("log", "auth", "dns", "api", "cache", "db")) for _ in range(count)]
+        correct = count
+        options, answers = shuffled_options(correct, [count - 1, count + 1, max(1, count - 2)])
+        return {
+            "title": "List Length Check",
+            "question": f"Data Center logs are stored as {values!r}. What does len(logs) return?",
+            "options": options,
+            "answers": answers,
+            "answer": str(correct),
+            "explanation": f"len() counts the list items, so this list has {correct} entries.",
+            "hint": "Count each comma-separated item inside the list.",
+            "concept": "list length",
+        }
+    if difficulty == "medium":
+        values = [random.randint(1, 5) for _ in range(3)]
+        correct = sum(values)
+        options, answers = shuffled_options(correct, [correct - 1, correct + 2, int("".join(str(v) for v in values))])
+        return {
+            "title": "Loop Sum Trace",
+            "question": f"A repair script runs: total=0; for n in {values}: total += n; print(total). What prints?",
+            "options": options,
+            "answers": answers,
+            "answer": str(correct),
+            "explanation": f"The loop adds {' + '.join(str(v) for v in values)}, producing {correct}.",
+            "hint": "Track total after each loop iteration.",
+            "concept": "loop accumulation",
+        }
+    x = random.randint(2, 8)
+    offset = random.randint(2, 6)
+    correct = x * (x + offset)
+    options, answers = shuffled_options(correct, [x + offset, correct + x, correct - offset])
+    return {
+        "title": "Repair Function Trace",
+        "question": f"What is returned by f({x}) if def f(x): return (lambda y: y*x)(x+{offset})?",
+        "options": options,
+        "answers": answers,
+        "answer": str(correct),
+        "explanation": f"x is {x}, y becomes {x + offset}, and {x + offset} * {x} is {correct}.",
+        "hint": "Substitute x first, then evaluate the lambda call.",
+        "concept": "function tracing",
+    }
+
+
+def generated_crypto_challenge(difficulty, action):
+    if action == "attack":
+        if difficulty == "easy":
+            host = random.choice(("core.lab", "10.0.0.5", "service.local"))
+            port = random.choice(("31337", "4444", "9001"))
+            correct = f"nc {host} {port}"
+            options, answers = shuffled_options(correct, [f"ssh {host} {port}", f"ping {host}:{port}", f"curl {port} {host}"])
+            return {
+                "title": "Service Connect",
+                "question": f"Which command connects to the Network Core challenge service at {host} port {port}?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "netcat is commonly used to connect to raw TCP services during pwn challenges.",
+                "hint": "The short command is often called nc.",
+                "concept": "netcat",
+            }
+        if difficulty == "medium":
+            correct = "recvuntil(b'> ')"
+            options, answers = shuffled_options(correct, ["sendline(b'id')", "p64(0x401000)", "process('./svc')"])
+            return {
+                "title": "Pwntools Sync",
+                "question": "In pwntools, which call waits for a Network Core service prompt before sending a payload?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "recvuntil() reads from the target until the chosen marker appears, keeping exploit scripts synchronized.",
+                "hint": "Look for the receive method.",
+                "concept": "pwntools receive",
+            }
+        value = random.choice(("0x401050", "0xdeadbeef", "0x41414141"))
+        correct = f"p64({value})"
+        options, answers = shuffled_options(correct, [f"p32({value})", f"u64({value})", f"recvuntil({value})"])
+        return {
+            "title": "Payload Packing",
+            "question": f"Which pwntools helper packs {value} as a 64-bit little-endian value for a payload?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "p64() packs integers into 64-bit little-endian bytes, a common step in 64-bit exploit payloads.",
+            "hint": "The helper name includes the target bit width.",
+            "concept": "payload packing",
+        }
+
+    if difficulty == "easy":
+        correct = "stack canary"
+        options, answers = shuffled_options(correct, ["hard-coded password", "debug print", "larger banner"])
+        return {
+            "title": "Overflow Mitigation",
+            "question": "Which mitigation helps detect stack buffer overflows in a Network Core binary?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "A stack canary is checked before return; if an overflow changes it, the program aborts.",
+            "hint": "It guards the stack near return data.",
+            "concept": "stack canary",
+        }
+    if difficulty == "medium":
+        correct = "fgets(buf, sizeof(buf), stdin)"
+        options, answers = shuffled_options(correct, ["gets(buf)", "strcpy(buf, input)", "scanf(\"%s\", buf)"])
+        return {
+            "title": "Safer Input",
+            "question": "Which C input pattern is safest for reading into a fixed Network Core buffer?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "fgets with sizeof(buf) limits how much input is copied into the buffer.",
+            "hint": "Choose the option with an explicit size limit.",
+            "concept": "bounded input",
+        }
+    correct = "NX / non-executable stack"
+    options, answers = shuffled_options(correct, ["printf debugging", "shorter hostname", "ASCII-only banner"])
+    return {
+        "title": "Shellcode Defense",
+        "question": "Which mitigation blocks injected stack bytes from executing as code in a Network Core service?",
+        "options": options,
+        "answers": answers,
+        "answer": correct,
+        "explanation": "NX marks memory regions such as the stack as non-executable, blocking classic injected shellcode.",
+        "hint": "It controls whether memory can execute instructions.",
+        "concept": "nx",
+    }
+
+
+def generated_network_challenge(difficulty, action):
+    if action == "attack":
+        if difficulty == "easy":
+            correct = "success"
+            options, answers = shuffled_options(correct, ["crash", "network error", "infinite loop"])
+            return {
+                "title": "Return Value Trace",
+                "question": "In decompiled Power Grid firmware, what does return 0 from main usually mean?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "A main() return value of 0 conventionally indicates successful execution.",
+                "hint": "Think of process exit codes.",
+                "concept": "return value",
+            }
+        if difficulty == "medium":
+            password = random.choice(("open", "restore", "grid"))
+            correct = password
+            options, answers = shuffled_options(correct, ["admin", "0", "strcmp"])
+            return {
+                "title": "String Check Bypass",
+                "question": f"A firmware check says strcmp(input, \"{password}\") == 0. Which input passes?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "strcmp returns 0 when both strings are equal, so the exact expected string passes.",
+                "hint": "In C, strcmp equality is represented by zero.",
+                "concept": "strcmp",
+            }
+        key = random.randint(0x20, 0x5F)
+        mask = random.choice((0x13, 0x2A, 0x37))
+        target = key ^ mask
+        correct = f"0x{key:02x}"
+        options, answers = shuffled_options(correct, [f"0x{target:02x}", f"0x{mask:02x}", f"0x{key + mask:02x}"])
+        return {
+            "title": "XOR Gate",
+            "question": f"Power Grid firmware checks (x ^ {mask:#04x}) == {target:#04x}. Which x passes?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": f"XOR both sides by {mask:#04x}; {target:#04x} ^ {mask:#04x} is {correct}.",
+            "hint": "XOR the target by the same mask.",
+            "concept": "xor branch",
+        }
+
+    if difficulty == "easy":
+        correct = "compare the known-good firmware hash"
+        options, answers = shuffled_options(correct, ["increase screen brightness", "rename the binary", "disable all logs"])
+        return {
+            "title": "Firmware Integrity",
+            "question": "What is the best first check before restoring Power Grid firmware?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "Comparing a cryptographic hash against a known-good value helps confirm the firmware has not been altered.",
+            "hint": "Use an integrity check, not a cosmetic change.",
+            "concept": "firmware integrity",
+        }
+    if difficulty == "medium":
+        correct = "follow the branch that writes to relay_state"
+        options, answers = shuffled_options(correct, ["ignore all branch labels", "delete the symbol table", "sort strings alphabetically"])
+        return {
+            "title": "Control Flow Triage",
+            "question": "When reversing Power Grid firmware, which path is most relevant to safe restoration?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "Branches that modify relay or actuator state are safety-critical and should be reviewed first.",
+            "hint": "Look for code that changes physical control state.",
+            "concept": "control flow",
+        }
+    correct = "identify writes to memory-mapped I/O registers"
+    options, answers = shuffled_options(correct, ["change the file icon", "count comment lines", "remove all function names"])
+    return {
+        "title": "Hardware Register Review",
+        "question": "Which reverse-engineering step best finds firmware code that controls Power Grid hardware?",
+        "options": options,
+        "answers": answers,
+        "answer": correct,
+        "explanation": "Memory-mapped I/O register writes often control hardware devices, so they are important in firmware analysis.",
+        "hint": "Hardware control often appears as special memory writes.",
+        "concept": "memory-mapped io",
+    }
+
+
+def make_local_challenge(terminal_id, difficulty, profile=None, action="repair"):
+    generators = {
+        "terminal_python": generated_python_challenge,
+        "terminal_crypto": generated_crypto_challenge,
+        "terminal_network": generated_network_challenge,
+    }
+    topic = TERMINAL_TOPICS[terminal_id]
+    details = generators[terminal_id](difficulty, action)
+    side = "Attack" if action == "attack" else "Defense"
+    return {
+        "id": f"local_{terminal_id}_{action}_{difficulty}_{random.randint(1000, 9999)}",
+        "role": topic["role"],
+        "title": f"{side}: {details['title']}",
+        "category": topic["category"],
+        "difficulty": difficulty,
+        "question": details["question"],
+        "prompt": details["question"],
+        "options": details["options"],
+        "answers": details["answers"],
+        "answer": details["answer"],
+        "explanation": details["explanation"],
+        "relevance": relevance_for(topic["role"], topic["category"]),
+        "hint": details["hint"],
+        "fragment": get_challenge(terminal_id, difficulty)["fragment"],
+        "concept": details["concept"],
+        "source": "local",
     }
 
 
