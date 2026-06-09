@@ -30,6 +30,7 @@ MUTED = (150, 163, 184)
 GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
+CARET_BLINK_SECONDS = 0.45
 
 
 class NetworkClient:
@@ -99,6 +100,19 @@ def draw_text(surface, font, text, color, x, y, center=False):
     else:
         rect.topleft = (x, y)
     surface.blit(rendered, rect)
+
+
+def draw_typing_indicator(surface, font, text, x, y, color, now):
+    if int(now / CARET_BLINK_SECONDS) % 2:
+        return
+    text_width = font.size(text)[0]
+    caret_rect = pygame.Rect(
+        x + text_width + 3,
+        y + 2,
+        2,
+        font.get_height() - 4,
+    )
+    pygame.draw.rect(surface, color, caret_rect)
 
 
 def wrapped_lines(font, text, max_width):
@@ -318,6 +332,7 @@ def main():
             pygame.draw.rect(screen, PANEL, (300, 345, 400, 48), border_radius=5)
             pygame.draw.rect(screen, (75, 100, 140), (300, 345, 400, 48), 2, 5)
             draw_text(screen, font, name or "", TEXT, 315, 357)
+            draw_typing_indicator(screen, font, name or "", 315, 357, TEXT, now)
             prompt = "Press Enter to continue" if connected else "Waiting for server..."
             draw_text(
                 screen, font, prompt, MUTED, WINDOW_WIDTH // 2, 440, center=True
@@ -588,6 +603,7 @@ def main():
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)
                 draw_text(screen, font, answer, TEXT, 210, 452)
+                draw_typing_indicator(screen, font, answer, 210, 452, TEXT, now)
                 draw_text(screen, small_font, "Enter: submit   Esc: close", MUTED, 195, 505)
 
             if state["status"] in ("win", "loss"):
