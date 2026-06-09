@@ -46,7 +46,7 @@ TERMINAL_SPRITE_FILES = {
     "terminal_crypto": "network_core_sprite.png",
     "terminal_network": "power_grid_sprite.png",
 }
-MANUAL_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
+GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
 ATTACKER_ABILITY_ROWS = (
     ("BLACKOUT", 1, "Darken nearest defender screen"),
     ("FALSE_ALERT", 2, "Force a healthy system critical"),
@@ -478,7 +478,7 @@ def main():
     result_popup = None
     pending_task = None
     answer = ""
-    manual_open = False
+    guide_open = False
     sabotage_menu_open = False
     ability_target_mode = ""
     notice = f"Connecting to {uri}..."
@@ -499,15 +499,15 @@ def main():
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if pending_task:
                     continue
-                if MANUAL_BUTTON_RECT.collidepoint(event.pos):
-                    manual_open = not manual_open
+                if GUIDE_BUTTON_RECT.collidepoint(event.pos):
+                    guide_open = not guide_open
             elif event.type == pygame.KEYDOWN:
                 if event.key == pygame.K_ESCAPE:
                     if sabotage_menu_open:
                         sabotage_menu_open = False
                         ability_target_mode = ""
-                    elif manual_open:
-                        manual_open = False
+                    elif guide_open:
+                        guide_open = False
                     elif result_popup:
                         result_popup = None
                     elif pending_task:
@@ -607,8 +607,6 @@ def main():
                             "difficulty": difficulties[event.key],
                         }
                     )
-                elif screen_name == "game" and event.key == pygame.K_F1:
-                    manual_open = not manual_open
                 elif screen_name == "game" and sabotage_menu_open:
                     if event.key == pygame.K_x:
                         sabotage_menu_open = False
@@ -1016,40 +1014,38 @@ def main():
 
         else:
             pygame.draw.rect(screen, PANEL, (0, 0, WINDOW_WIDTH, 82))
+            pygame.draw.line(screen, (42, 56, 78), (0, 82), (WINDOW_WIDTH, 82), 1)
             me = state["players"].get(player_id, {})
             specialty = me.get("specialty") or selected_role
             role_text = display_social_role(me.get("social_role", ""))
-            draw_text(screen, font, f"{role_text}", TEXT, 20, 14)
+            draw_text(screen, font, f"{role_text}", TEXT, 24, 13)
             draw_text(
                 screen,
                 small_font,
                 f"{specialty_terminal_label(specialty)} | {specialty}",
                 MUTED,
-                20,
-                47,
+                24,
+                48,
             )
-            draw_text(screen, font, f"Time {state['timer']:03d}", TEXT, 240, 16)
-            integrity = max(0, 100 - state["breach_meter"])
-            integrity_color = RED if integrity <= 30 else YELLOW
-            draw_text(
-                screen,
-                font,
-                f"Integrity {integrity}%",
-                integrity_color,
-                390,
-                16,
-            )
-            progress = int(state.get("global_progress", 0) * 100)
-            draw_text(screen, font, f"Restored {progress}%", TEXT, 610, 16)
+            lab_health = max(0, min(100, int(state.get("global_progress", 0) * 100)))
+            health_color = GREEN if lab_health >= 75 else YELLOW if lab_health >= 30 else RED
             difficulty = state.get("selected_difficulty") or "?"
-            draw_text(screen, font, difficulty.upper(), TEXT, 760, 16)
+            hud_items = (
+                ("LAB HEALTH", f"{lab_health}%", health_color, 260),
+                ("TIME", f"{state['timer']:03d}", TEXT, 420),
+                ("DIFFICULTY", difficulty.upper(), TEXT, 535),
+            )
+            for label, value, color, x in hud_items:
+                draw_text(screen, small_font, label, MUTED, x, 13)
+                draw_text(screen, font, value, color, x, 36)
             if me.get("social_role") == "impostor" and me.get("life_state") == "alive":
                 attack_points = me.get("attack_points", 0)
                 attack_bonus = me.get("attack_bonus", 0)
-                attack_line = f"AP {attack_points} | X abilities"
+                attack_line = f"AP {attack_points}   X abilities"
                 if attack_bonus > 0:
-                    attack_line += f" | +{attack_bonus}"
-                draw_text(screen, small_font, attack_line, ORANGE, 760, 47)
+                    attack_line += f"   Bonus +{attack_bonus}"
+                draw_text(screen, small_font, "ATTACKER TOOLS", MUTED, 720, 13)
+                draw_text(screen, small_font, attack_line, ORANGE, 720, 48)
 
             for x in range(0, WINDOW_WIDTH, 50):
                 pygame.draw.line(screen, (20, 28, 42), (x, 82), (x, WINDOW_HEIGHT))
@@ -1402,19 +1398,19 @@ def main():
                     center=True,
                 )
 
-        pygame.draw.rect(screen, PANEL, MANUAL_BUTTON_RECT, border_radius=5)
-        pygame.draw.rect(screen, (80, 120, 175), MANUAL_BUTTON_RECT, 2, 5)
+        pygame.draw.rect(screen, PANEL, GUIDE_BUTTON_RECT, border_radius=5)
+        pygame.draw.rect(screen, (80, 120, 175), GUIDE_BUTTON_RECT, 2, 5)
         draw_text(
             screen,
             small_font,
-            "Manual (F1)",
+            "Guide",
             TEXT,
-            MANUAL_BUTTON_RECT.centerx,
-            MANUAL_BUTTON_RECT.centery,
+            GUIDE_BUTTON_RECT.centerx,
+            GUIDE_BUTTON_RECT.centery,
             center=True,
         )
 
-        if manual_open:
+        if guide_open:
             overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
             overlay.fill((0, 0, 0, 190))
             screen.blit(overlay, (0, 0))
@@ -1448,7 +1444,7 @@ def main():
                     draw_text(screen, small_font, wrapped, TEXT, 165, y)
                     y += 20
                 y += 10
-            draw_text(screen, small_font, "Esc or F1 to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
+            draw_text(screen, small_font, "Esc to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
 
         if notice and (notice_until == 0 or now < notice_until):
             rendered_width = small_font.size(notice)[0]
