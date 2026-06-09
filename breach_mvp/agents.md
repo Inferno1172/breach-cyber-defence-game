@@ -11,6 +11,7 @@ Do not store secrets, local-only credentials, or personal notes here.
 
 ## Current Project Shape
 BREACH is a real-time multiplayer Cyber Defense Lab Simulator MVP.
+It is no longer presented as a social deduction game.
 The client is a Pygame UI and input loop.
 The server is authoritative and runs on asyncio WebSockets.
 The server validates movement, tasks, system health, abilities, cooldowns, and game end.
@@ -43,6 +44,7 @@ Attackers press X to spend Attack Points on abilities.
 Defenders win when all systems reach 100 health.
 Attackers win when all systems reach 0 health.
 The demo client intentionally exposes only the simple E and X action loop.
+Do not add extra combat or social-deduction actions to the demo surface.
 Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
 After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
 Data Center questions focus on Python Basics.
@@ -53,13 +55,16 @@ Each system should have both Defender repair/defense questions and Attacker offe
 ## Roles And States
 Specialties are player-chosen: Python Engineer, Cryptographer, Network Analyst.
 Each specialty is unique in the lobby; the server rejects duplicate specialty selection.
+Python Engineer maps to the Data Center.
+Cryptographer maps to the Network Core.
+Network Analyst maps to the Power Grid.
 Visible roles are Defender and Attacker.
 Wire roles remain legacy `crewmate` and `impostor` for compatibility.
 Life states include lobby and alive for the current demo surface.
 Do not confuse `role`, `specialty`, `social_role`, and `life_state`.
 Specialty controls bonus text, matching challenge bonuses, and player color.
 Social role controls whether E repairs health or earns Attack Points.
-Life state controls movement, voting, and task eligibility.
+Life state controls movement and task eligibility.
 Living defenders are the only players who repair systems.
 Living attackers are the only players who earn and spend Attack Points.
 
@@ -91,7 +96,7 @@ Avoid letting overlapping panels fight for the same input.
 
 ## Input Map
 WASD or arrow keys move.
-Enter joins, submits text answers, or submits flags.
+Enter joins or submits text answers.
 Space toggles lobby ready.
 Number keys choose specialty, vote difficulty, answer MCQs, or choose ability targets.
 E interacts with Data Center, Network Core, Power Grid, and Lab Control.
@@ -99,6 +104,7 @@ F1 opens the Lab Guide.
 X opens or closes the attacker ability menu for attackers.
 R resets after game over.
 Escape closes the most local open panel first.
+K, V, H, and Tab are not part of the current demo action set.
 
 ## UI Design System
 The game UI is restrained, dense, and utilitarian.
@@ -138,7 +144,7 @@ Preserve facing direction when flipping sprites.
 ## Movement And Collision
 Client movement sends clamped deltas at a throttled cadence.
 Server movement clamps player positions to configured bounds.
-Alive players collide with terminal rectangles.
+Active players collide with terminal rectangles.
 Collision geometry is defined from terminal size and padding in `config.py`.
 Do not duplicate collision constants in client code.
 Adjust map layout through `config.py`.
@@ -147,14 +153,16 @@ Retest movement if terminal size, padding, or map bounds change.
 ## Tasks And Challenges
 `challenges.py` is the source for challenge metadata.
 Each normal terminal has easy, medium, and hard challenge variants.
-Challenge records include title, category, prompt, options, answers, explanation, hint, and fragment.
+Challenge records include title, category, prompt, options, answers, explanation, hint, and relevance.
 `get_challenge()` normalizes challenge shape for server use.
 `answer_matches()` is the comparison path for answers.
 MCQ numeric keys map to answer letters in the client.
 Role bonus text depends on player specialty matching challenge role.
 Wrong living-player answers trigger a side-specific cooldown.
+Repair and attack cooldowns are separate so one side does not lock out the other.
 Defender success increases system health.
 Attacker success awards Attack Points and may bank bonus malware damage.
+Every result should show the correct answer, explanation, and real-world relevance.
 The in-game Lab Guide is static demo guidance, not a generated challenge handbook.
 Normal repair success is tuned for demo pacing, currently 10 health before specialty bonuses.
 Questions should vary per task open.
@@ -162,7 +170,8 @@ If `OPENAI_API_KEY` exists, the server may generate adaptive questions through t
 The server loads `breach_mvp/.env` before reading `OPENAI_API_KEY` and `OPENAI_MODEL`.
 Keep real keys out of git; `.env` should stay ignored.
 If no API key exists or generation fails, the server falls back to local randomized questions.
-Learning/adaptation state belongs on the server per player and resets each new game.
+Learning/adaptation state is lightweight server prompt context, not model training.
+Learning/adaptation state belongs per player and resets each new game.
 OpenAI prompts must include the player side, target system, and domain focus.
 When adding a challenge, update metadata rather than hard-coding UI copy.
 
@@ -173,8 +182,7 @@ Tied votes are resolved randomly by the server.
 Standard tasks start at selected difficulty.
 Each infrastructure system starts with server-owned health.
 System health drives `global_progress`.
-Core unlock depends on restoring all systems.
-The final flag path is legacy compatibility and not part of the demo loop.
+Do not use flag collection or core unlock as the current demo win condition.
 Keep public state limited to intended shared information.
 
 ## Attacker Ability System
@@ -191,18 +199,9 @@ Server validation must reject invalid targets, missing points, and cooldown viol
 ## Dormant Legacy Systems
 Some legacy server handlers remain for compatibility and low-risk refactoring.
 Direct defender elimination is disabled and rejected server-side.
-Recovery, body, meeting, and hint systems are not exposed by the demo client.
-Do not re-add K, V, H, Tab, body markers, or recovery prompts to the client unless the demo scope changes.
+Recovery beacons, body markers, meetings, hints, and final-flag flow are not exposed by the demo client.
+Do not re-add K, V, H, Tab, body markers, meetings, or recovery prompts unless the demo scope changes.
 Prefer hiding legacy systems over deleting large server sections during hackathon stabilization.
-
-## Meetings
-Meeting helpers exist in `server.py`.
-Current message handlers return errors for `call_meeting` and `meeting_vote`.
-Treat meetings as disabled in this build unless explicitly re-enabled.
-If re-enabling meetings, update client controls, server handlers, and README together.
-Living voters are defined by `living_voters()`.
-Movement during meetings is restricted for alive players.
-Do not leave half-enabled meeting UI or protocol paths.
 
 ## Configuration Ownership
 `config.py` owns tuning constants and map geometry.
@@ -214,11 +213,11 @@ Update this guide when changing state names, protocol messages, or mechanics.
 Keep server and client imports aligned with config changes.
 
 ## Protocol Notes
-Important inbound client messages include `state_update`, `task_opened`, `task_result`, `hint`, `error`, and `game_over`.
-Important outbound messages include `join`, `select_role`, `ready`, `difficulty_vote`, `move`, and `interact`.
-Other active outbound messages include `submit_answer`, `submit_flag`, `use_ability`, and `reset_game`.
-Legacy outbound handlers such as `kill`, `sabotage_task`, `revive`, and `angel_hint` should stay hidden from the demo client.
-Task popups use `kind` values such as `task` and `flag`.
+Important server-to-client messages include `state_update`, `task_opened`, `task_result`, `error`, and `game_over`.
+Important client-to-server messages include `join`, `select_role`, `ready`, `difficulty_vote`, `move`, and `interact`.
+Other active client-to-server messages include `submit_answer`, `use_ability`, `cancel_interaction`, and `reset_game`.
+Legacy handlers such as `submit_flag`, `kill`, `sabotage_task`, `revive`, `angel_hint`, `call_meeting`, and `meeting_vote` should stay hidden from the demo client.
+Task popups should use active `kind` values such as `task`.
 Keep protocol changes backward-consistent within the current client and server.
 If adding a message type, update both endpoint handling and UI feedback.
 If changing a payload shape, update render code and serialization together.
