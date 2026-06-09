@@ -75,7 +75,8 @@ Do not make the client decide health, Attack Points, cooldowns, ability effects,
 Validate every inbound WebSocket message by type and state.
 Keep server messages structured as JSON dictionaries.
 Use explicit message types.
-Keep `public_state()` as the source for renderable shared state.
+Keep `public_state(viewer_id)` as the source for renderable shared state.
+Use per-viewer serialization for hidden role information.
 Serialize countdowns as remaining seconds for the client.
 Use helper functions for distance, range checks, collisions, and eligibility.
 Do not trust client-provided target ids without range and role validation.
@@ -125,17 +126,25 @@ Do not rely on color alone when text can clarify state.
 ## Rendering And Sprites
 Engineer sprites live in `assets/sprites/engineer`.
 Current client sprite loading uses `idle`, `run`, and `fix` folders.
-`load_animation_frames(folder_name, prefix)` skips tiny placeholder frames by default.
-The fix animation opts into narrow-frame loading so `fix06.png` is included.
+`load_animation_frames(folder_name, prefix)` skips tiny placeholder frames.
 Sprites scale to `SPRITE_HEIGHT`.
+Terminal sprites live in `assets/sprites/terminal`.
+Normal systems use Data Center, Network Core, and Power Grid sprites.
+Terminal sprites scale to `TERMINAL_SPRITE_HEIGHT`.
+Sprite terminals need title and status text above the art.
+Sprite terminals need shadow or glow treatment for dark-map contrast.
+Core Server remains a compact card unless a dedicated sprite is added.
 `update_player_visuals()` smooths server positions locally.
-`draw_player()` selects run when moving and idle otherwise.
+`draw_player()` selects fix, run, or idle from visual state.
 Circle player rendering remains the fallback for missing sprite frames.
+Card terminal rendering remains the fallback for missing terminal sprites.
 Keep fallback behavior intact when extending sprites.
 Fix frames exist under `assets/sprites/engineer/fix`.
-The local player fix animation starts on `E` interaction.
-The local player fix animation loops while a task popup remains active.
-Stop the fix animation when the popup closes, the task succeeds, or an error/game-over arrives.
+The server broadcasts player `activity = "fixing"` after valid interactions.
+All clients show fix animation for players whose public activity is `fixing`.
+The client may optimistically start local fixing while waiting for server state.
+The client sends `cancel_interaction` when closing the popup locally.
+The server clears activity on submit answer, submit flag, cancel interaction, or reset.
 Do not regress idle and run animation behavior when changing fix behavior.
 Do not load or scale images inside the hot render loop.
 Use stable sprite anchors such as `midbottom`.

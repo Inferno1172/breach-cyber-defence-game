@@ -36,11 +36,18 @@ YELLOW = (245, 205, 80)
 ORANGE = (255, 165, 80)
 CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
+TERMINAL_SPRITE_HEIGHT = 118
 IDLE_ANIMATION_FPS = 7
 RUN_ANIMATION_FPS = 12
 FIX_ANIMATION_FPS = 10
 POSITION_SMOOTHING = 18
 SPRITE_ROOT = Path(__file__).resolve().parent / "assets" / "sprites" / "engineer"
+TERMINAL_SPRITE_ROOT = Path(__file__).resolve().parent / "assets" / "sprites" / "terminal"
+TERMINAL_SPRITE_FILES = {
+    "terminal_python": "data_centre_sprite.png",
+    "terminal_crypto": "network_core_sprite.png",
+    "terminal_network": "power_grid_sprite.png",
+}
 MANUAL_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
 ATTACKER_ABILITY_ROWS = (
     ("BLACKOUT", 1, "Darken nearest defender screen"),
@@ -184,6 +191,21 @@ def load_player_sprites():
     return sprites
 
 
+def load_terminal_sprites():
+    sprites = {}
+    for terminal_id, filename in TERMINAL_SPRITE_FILES.items():
+        path = TERMINAL_SPRITE_ROOT / filename
+        try:
+            image = pygame.image.load(str(path)).convert_alpha()
+        except pygame.error:
+            continue
+        width, height = image.get_size()
+        scale = TERMINAL_SPRITE_HEIGHT / height
+        size = (max(1, int(width * scale)), TERMINAL_SPRITE_HEIGHT)
+        sprites[terminal_id] = pygame.transform.smoothscale(image, size)
+    return sprites
+
+
 def update_player_visuals(visuals, players, dt, now):
     for missing_id in set(visuals) - set(players):
         del visuals[missing_id]
@@ -285,6 +307,85 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
     )
 
 
+def draw_terminal_text(surface, font, lines, status_color, x, y):
+    for index, line in enumerate(lines):
+        color = TEXT if index == 0 else status_color
+        rendered = font.render(line, True, color)
+        shadow = font.render(line, True, (3, 7, 12))
+        rect = rendered.get_rect(center=(x, y + index * 18))
+        surface.blit(shadow, rect.move(1, 1))
+        surface.blit(rendered, rect)
+
+
+def draw_interact_highlight(surface, rect, font):
+    highlight_rect = rect.inflate(18, 18)
+    pygame.draw.rect(surface, YELLOW, highlight_rect, 4, 8)
+    badge_rect = pygame.Rect(0, 0, 26, 22)
+    badge_rect.center = (highlight_rect.right - 8, highlight_rect.top + 4)
+    pygame.draw.rect(surface, PANEL, badge_rect, border_radius=4)
+    pygame.draw.rect(surface, YELLOW, badge_rect, 2, 4)
+    draw_text(surface, font, "E", YELLOW, badge_rect.centerx, badge_rect.centery, center=True)
+
+
+def draw_terminal_sprite(
+    surface,
+    sprite,
+    font,
+    terminal,
+    status_text,
+    status_color,
+    is_close,
+    health=None,
+):
+    sprite_rect = sprite.get_rect(midbottom=(terminal["x"], terminal["y"] + 70))
+    glow_rect = sprite_rect.inflate(30, 24)
+    glow = pygame.Surface(glow_rect.size, pygame.SRCALPHA)
+    pygame.draw.ellipse(glow, (*status_color, 44), glow.get_rect())
+    surface.blit(glow, glow_rect)
+
+    shadow_rect = pygame.Rect(0, 0, sprite_rect.width + 38, 20)
+    shadow_rect.center = (sprite_rect.centerx, sprite_rect.bottom - 5)
+    pygame.draw.ellipse(surface, (2, 6, 12), shadow_rect)
+    surface.blit(sprite, sprite_rect)
+
+    draw_terminal_text(
+        surface,
+        font,
+        (terminal["label"], status_text),
+        status_color,
+        sprite_rect.centerx,
+        sprite_rect.top - 38,
+    )
+    if health is not None:
+        bar_rect = pygame.Rect(0, 0, sprite_rect.width + 18, 7)
+        bar_rect.center = (sprite_rect.centerx, sprite_rect.bottom + 8)
+        fill_rect = bar_rect.copy()
+        fill_rect.width = int(bar_rect.width * max(0, min(100, health)) / 100)
+        pygame.draw.rect(surface, (8, 12, 20), bar_rect, border_radius=3)
+        pygame.draw.rect(surface, status_color, fill_rect, border_radius=3)
+    if is_close:
+        draw_interact_highlight(surface, sprite_rect, font)
+
+
+def draw_terminal_card(surface, font, terminal, status_text, status_color, is_close):
+    rect = pygame.Rect(0, 0, TERMINAL_WIDTH, TERMINAL_HEIGHT)
+    rect.center = (terminal["x"], terminal["y"])
+    shadow = pygame.Rect(rect.x + 5, rect.y + 6, rect.width, rect.height)
+    pygame.draw.rect(surface, (3, 7, 14), shadow, border_radius=7)
+    pygame.draw.rect(surface, (28, 39, 56), rect, border_radius=5)
+    pygame.draw.rect(surface, status_color, rect, 3, 5)
+    if is_close:
+        draw_interact_highlight(surface, rect, font)
+    draw_terminal_text(
+        surface,
+        font,
+        (terminal["label"], status_text),
+        status_color,
+        rect.centerx,
+        rect.y + 16,
+    )
+
+
 def wrapped_lines(font, text, max_width):
     words = text.split()
     lines = []
@@ -353,6 +454,7 @@ def main():
     screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
     pygame.display.set_caption("BREACH Multiplayer MVP")
     sprites = load_player_sprites()
+    terminal_sprites = load_terminal_sprites()
     clock = pygame.time.Clock()
     title_font = pygame.font.SysFont("consolas", 36, bold=True)
     font = pygame.font.SysFont("consolas", 20)
@@ -988,27 +1090,6 @@ def main():
                     color = MUTED
                 elif sabotaged and not complete:
                     color = RED
-                rect = pygame.Rect(0, 0, TERMINAL_WIDTH, TERMINAL_HEIGHT)
-                rect.center = (terminal["x"], terminal["y"])
-                pygame.draw.rect(screen, (28, 39, 56), rect, border_radius=5)
-                pygame.draw.rect(screen, color, rect, 3, 5)
-                if terminal_id == close_terminal:
-                    highlight_rect = rect.inflate(12, 12)
-                    pygame.draw.rect(screen, YELLOW, highlight_rect, 4, 7)
-                    badge_rect = pygame.Rect(0, 0, 26, 22)
-                    badge_rect.center = (highlight_rect.right - 10, highlight_rect.top + 5)
-                    pygame.draw.rect(screen, PANEL, badge_rect, border_radius=4)
-                    pygame.draw.rect(screen, YELLOW, badge_rect, 2, 4)
-                    draw_text(screen, small_font, "E", YELLOW, badge_rect.centerx, badge_rect.centery, center=True)
-                draw_text(
-                    screen,
-                    small_font,
-                    terminal["label"],
-                    TEXT,
-                    rect.centerx,
-                    rect.y + 18,
-                    center=True,
-                )
                 if is_core:
                     terminal_status = "Lab restored" if state.get("core_unlocked") else "Restore systems"
                 elif isinstance(task, dict) and "health" in task and cooling:
@@ -1023,21 +1104,29 @@ def main():
                     terminal_status = f"DISRUPTED {task.get('difficulty', '').upper()}"
                 else:
                     terminal_status = f"{task.get('difficulty', difficulty).upper()} repair"
-                draw_text(
-                    screen,
-                    small_font,
-                    terminal_status,
-                    color,
-                    rect.centerx,
-                    rect.y + 42,
-                    center=True,
-                )
-                if isinstance(task, dict) and "health" in task:
-                    bar_rect = pygame.Rect(rect.x + 14, rect.y + 58, rect.width - 28, 7)
-                    fill_rect = bar_rect.copy()
-                    fill_rect.width = int(bar_rect.width * task.get("health", 0) / 100)
-                    pygame.draw.rect(screen, (12, 17, 27), bar_rect, border_radius=3)
-                    pygame.draw.rect(screen, color, fill_rect, border_radius=3)
+
+                health = task.get("health") if isinstance(task, dict) else None
+                sprite = terminal_sprites.get(terminal_id)
+                if sprite:
+                    draw_terminal_sprite(
+                        screen,
+                        sprite,
+                        small_font,
+                        terminal,
+                        terminal_status,
+                        color,
+                        terminal_id == close_terminal,
+                        health,
+                    )
+                else:
+                    draw_terminal_card(
+                        screen,
+                        small_font,
+                        terminal,
+                        terminal_status,
+                        color,
+                        terminal_id == close_terminal,
+                    )
 
             for pad_id, pad in PRESSURE_PADS.items():
                 active = bool(state.get("pad_occupants", {}).get(pad_id))
