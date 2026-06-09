@@ -10,6 +10,8 @@ import websockets
 
 from config import (
     INTERACTION_RANGE,
+    MAP_CORRIDORS,
+    MAP_ROOMS,
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
     PLAYER_SPEED,
@@ -17,6 +19,7 @@ from config import (
     PRESSURE_PADS,
     ROLE_COLORS,
     SERVER_PORT,
+    SERVER_RACKS,
     TERMINALS,
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
@@ -31,6 +34,11 @@ GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
 CARET_BLINK_SECONDS = 0.45
+WALL = (7, 10, 18)
+CORRIDOR = (29, 37, 50)
+CORRIDOR_EDGE = (60, 72, 92)
+SERVER_DARK = (13, 18, 28)
+TERMINAL_FACE = (16, 24, 36)
 
 
 class NetworkClient:
@@ -130,6 +138,87 @@ def wrapped_lines(font, text, max_width):
     if current:
         lines.append(current)
     return lines
+
+
+def draw_panel_lines(surface, rect, color):
+    for x in range(rect.left + 32, rect.right, 42):
+        pygame.draw.line(surface, color, (x, rect.top + 8), (x, rect.bottom - 8))
+    for y in range(rect.top + 32, rect.bottom, 42):
+        pygame.draw.line(surface, color, (rect.left + 8, y), (rect.right - 8, y))
+
+
+def draw_corridor(surface, corridor):
+    rect = pygame.Rect(corridor["rect"])
+    pygame.draw.rect(surface, WALL, rect.inflate(12, 12), border_radius=4)
+    pygame.draw.rect(surface, CORRIDOR, rect, border_radius=3)
+    pygame.draw.rect(surface, CORRIDOR_EDGE, rect, 2, 3)
+    draw_panel_lines(surface, rect, (36, 46, 61))
+
+
+def draw_room(surface, small_font, room):
+    rect = pygame.Rect(room["rect"])
+    pygame.draw.rect(surface, WALL, rect.inflate(14, 14), border_radius=8)
+    pygame.draw.rect(surface, room["floor_color"], rect, border_radius=6)
+    draw_panel_lines(surface, rect, (32, 42, 56))
+    pygame.draw.rect(surface, room["wall_color"], rect, 3, 6)
+    draw_text(surface, small_font, room["name"].upper(), MUTED, rect.x + 12, rect.y + 10)
+
+
+def draw_server_rack(surface, small_font, rack):
+    rect = pygame.Rect(rack["rect"])
+    color = rack["color"]
+    pygame.draw.rect(surface, SERVER_DARK, rect, border_radius=4)
+    pygame.draw.rect(surface, color, rect, 2, 4)
+    for offset in range(14, rect.height - 8, 18):
+        pygame.draw.line(
+            surface,
+            (54, 65, 82),
+            (rect.x + 7, rect.y + offset),
+            (rect.right - 7, rect.y + offset),
+        )
+    for offset in range(18, rect.height - 8, 24):
+        pygame.draw.circle(surface, GREEN, (rect.x + 11, rect.y + offset), 3)
+        pygame.draw.circle(surface, color, (rect.right - 11, rect.y + offset), 3)
+    draw_text(surface, small_font, rack["label"], MUTED, rect.centerx, rect.bottom + 5, center=True)
+
+
+def draw_facility_map(surface, small_font):
+    pygame.draw.rect(surface, (9, 13, 22), (0, 82, WINDOW_WIDTH, WINDOW_HEIGHT - 82))
+    for room in MAP_ROOMS:
+        draw_room(surface, small_font, room)
+    for corridor in MAP_CORRIDORS:
+        draw_corridor(surface, corridor)
+    for rack in SERVER_RACKS:
+        draw_server_rack(surface, small_font, rack)
+
+
+def draw_terminal(surface, small_font, terminal, complete, locked):
+    color = GREEN if complete else (MUTED if locked else terminal["color"])
+    rect = pygame.Rect(0, 0, 132, 64)
+    rect.center = (terminal["x"], terminal["y"])
+    screen_rect = rect.inflate(-24, -22)
+    screen_rect.y -= 4
+
+    pygame.draw.rect(surface, (9, 14, 22), rect, border_radius=5)
+    pygame.draw.rect(surface, color, rect, 3, 5)
+    pygame.draw.rect(surface, TERMINAL_FACE, screen_rect, border_radius=3)
+    pygame.draw.rect(surface, color, screen_rect, 1, 3)
+    pygame.draw.line(
+        surface,
+        color,
+        (rect.centerx - 18, rect.bottom - 8),
+        (rect.centerx + 18, rect.bottom - 8),
+        3,
+    )
+
+    draw_text(surface, small_font, terminal["label"], TEXT, rect.centerx, rect.y + 12, center=True)
+    if complete:
+        terminal_status = "COMPLETE"
+    elif locked:
+        terminal_status = "LOCKED"
+    else:
+        terminal_status = "Press E"
+    draw_text(surface, small_font, terminal_status, color, rect.centerx, rect.y + 39, center=True)
 
 
 def nearest_terminal(player):
@@ -446,44 +535,13 @@ def main():
             draw_text(screen, font, f"Tasks: {completed}/3", TEXT, 590, 16)
             draw_text(screen, small_font, "Move: WASD/arrows   Interact: E", MUTED, 20, 52)
 
-            for x in range(0, WINDOW_WIDTH, 50):
-                pygame.draw.line(screen, (20, 28, 42), (x, 82), (x, WINDOW_HEIGHT))
-            for y in range(82, WINDOW_HEIGHT, 50):
-                pygame.draw.line(screen, (20, 28, 42), (0, y), (WINDOW_WIDTH, y))
+            draw_facility_map(screen, small_font)
 
             for terminal_id, terminal in TERMINALS.items():
                 complete = state["tasks"].get(terminal_id, False)
                 is_core = terminal_id == "terminal_core"
                 locked = is_core and not state.get("core_unlocked", False)
-                color = GREEN if complete else (MUTED if locked else terminal["color"])
-                rect = pygame.Rect(0, 0, 140, 72)
-                rect.center = (terminal["x"], terminal["y"])
-                pygame.draw.rect(screen, (28, 39, 56), rect, border_radius=5)
-                pygame.draw.rect(screen, color, rect, 3, 5)
-                draw_text(
-                    screen,
-                    small_font,
-                    terminal["label"],
-                    TEXT,
-                    rect.centerx,
-                    rect.y + 18,
-                    center=True,
-                )
-                if complete:
-                    terminal_status = "COMPLETE"
-                elif locked:
-                    terminal_status = "LOCKED"
-                else:
-                    terminal_status = "Press E nearby"
-                draw_text(
-                    screen,
-                    small_font,
-                    terminal_status,
-                    color,
-                    rect.centerx,
-                    rect.y + 47,
-                    center=True,
-                )
+                draw_terminal(screen, small_font, terminal, complete, locked)
 
             for pad_id, pad in PRESSURE_PADS.items():
                 active = bool(state.get("pad_occupants", {}).get(pad_id))

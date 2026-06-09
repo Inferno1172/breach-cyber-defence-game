@@ -20,7 +20,9 @@ from config import (
     ROLE_COLORS,
     SERVER_HOST,
     SERVER_PORT,
+    SPAWN_POINTS,
     TERMINALS,
+    WALKABLE_AREAS,
 )
 
 
@@ -102,6 +104,39 @@ def terminal_in_range(player, terminal_id):
     return math.hypot(player["x"] - terminal["x"], player["y"] - terminal["y"]) <= INTERACTION_RANGE
 
 
+def spawn_position(index):
+    return SPAWN_POINTS[index % len(SPAWN_POINTS)]
+
+
+def point_in_rect(x, y, rect):
+    rect_x, rect_y, width, height = rect
+    return rect_x <= x <= rect_x + width and rect_y <= y <= rect_y + height
+
+
+def walkable_position(x, y):
+    return any(point_in_rect(x, y, rect) for rect in WALKABLE_AREAS)
+
+
+def clamp_position(x, y):
+    return max(MIN_X, min(MAX_X, x)), max(MIN_Y, min(MAX_Y, y))
+
+
+def move_player(player, dx, dy):
+    proposed_x, proposed_y = clamp_position(player["x"] + dx, player["y"] + dy)
+    if walkable_position(proposed_x, proposed_y):
+        player["x"] = proposed_x
+        player["y"] = proposed_y
+        return
+
+    proposed_x, current_y = clamp_position(player["x"] + dx, player["y"])
+    if walkable_position(proposed_x, current_y):
+        player["x"] = proposed_x
+
+    current_x, proposed_y = clamp_position(player["x"], player["y"] + dy)
+    if walkable_position(current_x, proposed_y):
+        player["y"] = proposed_y
+
+
 def start_game_if_ready():
     global game_started_at, game_status
     eligible = [
@@ -128,8 +163,7 @@ def reset_state():
     for terminal_id in tasks:
         tasks[terminal_id] = False
     for index, player in enumerate(players.values()):
-        player["x"] = 100 + (index % 6) * 45
-        player["y"] = 600
+        player["x"], player["y"] = spawn_position(index)
         player["ready"] = False
 
 
@@ -179,8 +213,7 @@ async def handle_message(websocket, player_id, message):
         except (TypeError, ValueError):
             await send_error(websocket, "Movement must be numeric.")
             return
-        player["x"] = max(MIN_X, min(MAX_X, player["x"] + dx))
-        player["y"] = max(MIN_Y, min(MAX_Y, player["y"] + dy))
+        move_player(player, dx, dy)
         update_pressure_pads()
 
     elif message_type == "interact":
@@ -268,11 +301,12 @@ async def handle_message(websocket, player_id, message):
 async def connection_handler(websocket):
     player_id = uuid.uuid4().hex[:8]
     spawn_index = len(players)
+    spawn_x, spawn_y = spawn_position(spawn_index)
     players[player_id] = {
         "id": player_id,
         "name": "Player",
-        "x": 100 + (spawn_index % 6) * 45,
-        "y": 600,
+        "x": spawn_x,
+        "y": spawn_y,
         "role": "",
         "color": (220, 220, 220),
         "ready": False,
