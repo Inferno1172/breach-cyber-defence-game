@@ -93,7 +93,8 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
-Role reveal starts on full black before fading in the assigned role.
+Role reveal starts with configurable GlitchIntro distortion, a 1.5-second black hold, and a circular spotlight reveal before fading in the assigned role.
+Game-over screens use EndScreenAnimation: confetti for the local winning team and red glitch corruption for the local losing team.
 Avoid letting overlapping panels fight for the same input.
 
 ## Input Map
@@ -123,6 +124,7 @@ Yellow means warning, available action, or unresolved status.
 Wrong answers should trigger a brief red flash and shake effect.
 Orange marks attacker abilities and warning states.
 Do not rely on color alone when text can clarify state.
+Current-player overhead name uses a distinct contrast color instead of appending "(YOU)".
 
 ## Rendering And Sprites
 Engineer sprites live in `assets/sprites/engineer`.
