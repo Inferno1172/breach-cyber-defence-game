@@ -68,6 +68,13 @@ LAB_AMBIENT_PROPS = (
 TITLE_FONT_CANDIDATES = ("bahnschrift", "segoeuisemibold", "segoeui", "arial")
 UI_FONT_CANDIDATES = ("bahnschrift", "segoeui", "arial", "calibri")
 GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
+GUIDE_TABS = (
+    ("overview", "Overview"),
+    ("roles", "Roles"),
+    ("defender", "Defender"),
+    ("attacker", "Attacker"),
+    ("controls", "Controls"),
+)
 REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 150, 330, 300, 46)
 REPORT_BOX_RECT = pygame.Rect(55, 55, WINDOW_WIDTH - 110, WINDOW_HEIGHT - 115)
 REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
@@ -1001,6 +1008,261 @@ def sabotage_options(state):
     ]
 
 
+def guide_system_domain(terminal_id):
+    domains = {
+        "terminal_python": "Python Basics",
+        "terminal_crypto": "Pwn / binary exploitation",
+        "terminal_network": "Reverse Engineering",
+    }
+    return domains.get(terminal_id, "Cyber Defense")
+
+
+def guide_tab_rects():
+    tab_width = 132
+    tab_height = 34
+    gap = 10
+    total_width = len(GUIDE_TABS) * tab_width + (len(GUIDE_TABS) - 1) * gap
+    x = (WINDOW_WIDTH - total_width) // 2
+    y = 142
+    return {
+        tab_id: pygame.Rect(x + index * (tab_width + gap), y, tab_width, tab_height)
+        for index, (tab_id, _label) in enumerate(GUIDE_TABS)
+    }
+
+
+def guide_tab_at(position):
+    for tab_id, rect in guide_tab_rects().items():
+        if rect.collidepoint(position):
+            return tab_id
+    return None
+
+
+def draw_guide_panel(surface, rect, accent=None):
+    pygame.draw.rect(surface, (12, 19, 31), rect, border_radius=8)
+    pygame.draw.rect(surface, (48, 65, 91), rect, 1, 8)
+    if accent:
+        pygame.draw.line(
+            surface,
+            accent,
+            (rect.x + 18, rect.y + 1),
+            (rect.right - 18, rect.y + 1),
+            2,
+        )
+
+
+def draw_guide_keycap(surface, small_font, rect, label):
+    pygame.draw.rect(surface, (7, 13, 22), rect, border_radius=5)
+    pygame.draw.rect(surface, (80, 120, 175), rect, 1, 5)
+    draw_text(surface, small_font, label, TEXT, rect.centerx, rect.centery, center=True)
+
+
+def draw_guide_system_row(surface, font, small_font, rect, terminal_id, state):
+    terminal = TERMINALS[terminal_id]
+    task = state.get("tasks", {}).get(terminal_id, {})
+    health = task.get("health", 0) if isinstance(task, dict) else 0
+    status = task.get("status", "UNKNOWN") if isinstance(task, dict) else "UNKNOWN"
+    status_color = system_health_color(task, terminal["color"])
+    draw_guide_panel(surface, rect)
+    pygame.draw.circle(surface, terminal["color"], (rect.x + 28, rect.centery), 8)
+    draw_text(surface, font, terminal["label"], TEXT, rect.x + 52, rect.y + 16)
+    draw_text(surface, small_font, guide_system_domain(terminal_id), MUTED, rect.x + 52, rect.y + 43)
+    status_x = rect.right - 88
+    draw_text(surface, font, f"{health}%", status_color, status_x, rect.y + 18, center=True)
+    draw_text(surface, small_font, status, status_color, status_x, rect.y + 44, center=True)
+    bar = pygame.Rect(rect.x + 52, rect.bottom - 15, rect.width - 190, 6)
+    fill = bar.copy()
+    fill.width = int(bar.width * max(0, min(100, int(health))) / 100)
+    pygame.draw.rect(surface, (5, 10, 18), bar, border_radius=3)
+    pygame.draw.rect(surface, status_color, fill, border_radius=3)
+
+
+def draw_guide_tabs(surface, font, small_font, active_tab):
+    for tab_id, label in GUIDE_TABS:
+        rect = guide_tab_rects()[tab_id]
+        is_active = tab_id == active_tab
+        fill = (23, 36, 56) if is_active else (9, 15, 25)
+        border = YELLOW if is_active else (48, 65, 91)
+        text_color = TEXT if is_active else MUTED
+        pygame.draw.rect(surface, fill, rect, border_radius=6)
+        pygame.draw.rect(surface, border, rect, 1, 6)
+        draw_text(surface, font if is_active else small_font, label, text_color, rect.centerx, rect.centery, center=True)
+
+
+def draw_guide_overview(surface, font, small_font, state, content_rect):
+    draw_text(
+        surface,
+        font,
+        "Repair or crash the lab before time runs out.",
+        TEXT,
+        content_rect.centerx,
+        content_rect.y + 16,
+        center=True,
+    )
+
+    row_y = content_rect.y + 66
+    for index, terminal_id in enumerate(NORMAL_TERMINALS):
+        rect = pygame.Rect(content_rect.x + 44, row_y + index * 94, content_rect.width - 88, 82)
+        draw_guide_system_row(surface, font, small_font, rect, terminal_id, state)
+
+    footer = pygame.Rect(content_rect.x + 100, content_rect.bottom - 58, content_rect.width - 200, 44)
+    pygame.draw.rect(surface, (8, 14, 24), footer, border_radius=7)
+    pygame.draw.rect(surface, (48, 65, 91), footer, 1, 7)
+    draw_text(surface, small_font, "100% restores a system. 0% crashes it.", YELLOW, footer.centerx, footer.centery, center=True)
+
+
+def draw_guide_roles(surface, font, small_font, content_rect):
+    panel_gap = 28
+    panel_width = (content_rect.width - panel_gap) // 2
+    defender = pygame.Rect(content_rect.x, content_rect.y + 18, panel_width, 245)
+    attacker = pygame.Rect(defender.right + panel_gap, defender.y, panel_width, defender.height)
+    draw_guide_panel(surface, defender, GREEN)
+    draw_guide_panel(surface, attacker, ORANGE)
+
+    draw_text(surface, font, "Defender", GREEN, defender.x + 26, defender.y + 28)
+    defender_lines = [
+        "Solve repair questions.",
+        "Raise system health.",
+        "Restore systems to win.",
+        "Specialty match: +5 repair.",
+    ]
+    for index, line in enumerate(defender_lines):
+        draw_text(surface, small_font, line, TEXT, defender.x + 42, defender.y + 78 + index * 32)
+
+    draw_text(surface, font, "Attacker", ORANGE, attacker.x + 26, attacker.y + 28)
+    attacker_lines = [
+        "Solve attack questions.",
+        "Earn Attack Points.",
+        "Spend AP on abilities.",
+        "Specialty match: bonus malware.",
+    ]
+    for index, line in enumerate(attacker_lines):
+        draw_text(surface, small_font, line, TEXT, attacker.x + 42, attacker.y + 78 + index * 32)
+
+    note = pygame.Rect(content_rect.x + 90, content_rect.bottom - 102, content_rect.width - 180, 66)
+    pygame.draw.rect(surface, (8, 14, 24), note, border_radius=7)
+    pygame.draw.rect(surface, (48, 65, 91), note, 1, 7)
+    draw_text(surface, small_font, "Roles are assigned after difficulty voting.", MUTED, note.centerx, note.y + 20, center=True)
+    draw_text(surface, small_font, "No kills or meetings in this build.", MUTED, note.centerx, note.y + 44, center=True)
+
+
+def draw_guide_defender(surface, font, small_font, content_rect):
+    banner = pygame.Rect(content_rect.x + 80, content_rect.y + 16, content_rect.width - 160, 52)
+    pygame.draw.rect(surface, (8, 14, 24), banner, border_radius=7)
+    pygame.draw.rect(surface, GREEN, banner, 1, 7)
+    draw_text(surface, font, "Restore systems by solving repair questions.", GREEN, banner.centerx, banner.centery, center=True)
+
+    rows = [
+        ("REPAIR", "Press E near a highlighted system."),
+        ("ANSWER", "Use 1-4, or type and press Enter."),
+        ("BONUS", "Matching specialty gives +5 repair."),
+    ]
+    start_y = content_rect.y + 96
+    for index, (label, description) in enumerate(rows):
+        rect = pygame.Rect(content_rect.x + 90, start_y + index * 78, content_rect.width - 180, 62)
+        draw_guide_panel(surface, rect)
+        draw_text(surface, font, label, GREEN, rect.x + 28, rect.y + 20)
+        draw_text(surface, small_font, description, TEXT, rect.x + 190, rect.y + 26)
+
+    footer = pygame.Rect(content_rect.x + 130, content_rect.bottom - 42, content_rect.width - 260, 44)
+    pygame.draw.rect(surface, (8, 14, 24), footer, border_radius=7)
+    pygame.draw.rect(surface, (48, 65, 91), footer, 1, 7)
+    draw_text(surface, small_font, "Win by restoring every system to 100%.", MUTED, footer.centerx, footer.centery, center=True)
+
+
+def draw_guide_controls(surface, font, small_font, content_rect):
+    groups = [
+        ("Movement", [("WASD", "Move"), ("Arrows", "Move")]),
+        ("Lobby", [("Space", "Ready"), ("1-3", "Choose / vote")]),
+        ("Challenge", [("E", "Interact"), ("1-4", "Answer"), ("Enter", "Submit")]),
+        ("Menus", [("X", "Attacker abilities"), ("Esc", "Close")]),
+    ]
+    card_w = (content_rect.width - 28) // 2
+    card_h = 158
+    for index, (title, rows) in enumerate(groups):
+        col = index % 2
+        row = index // 2
+        rect = pygame.Rect(
+            content_rect.x + col * (card_w + 28),
+            content_rect.y + 18 + row * (card_h + 22),
+            card_w,
+            card_h,
+        )
+        draw_guide_panel(surface, rect, YELLOW if title in ("Challenge", "Menus") else (70, 150, 255))
+        draw_text(surface, font, title, YELLOW, rect.x + 24, rect.y + 20)
+        for row_index, (key, action) in enumerate(rows):
+            y = rect.y + 58 + row_index * 32
+            key_rect = pygame.Rect(rect.x + 24, y - 6, 78, 26)
+            draw_guide_keycap(surface, small_font, key_rect, key)
+            draw_text(surface, small_font, action, TEXT, key_rect.right + 18, y)
+
+
+def draw_guide_attacker(surface, font, small_font, content_rect):
+    banner = pygame.Rect(content_rect.x + 80, content_rect.y + 16, content_rect.width - 160, 52)
+    pygame.draw.rect(surface, (8, 14, 24), banner, border_radius=7)
+    pygame.draw.rect(surface, ORANGE, banner, 1, 7)
+    draw_text(surface, font, "Earn AP by solving attack questions.", ORANGE, banner.centerx, banner.centery, center=True)
+
+    rows = [
+        ("BLACKOUT", "1 AP", "Blinds one defender."),
+        ("FALSE_ALERT", "2 AP", "Healthy system -> critical."),
+        ("MALWARE_INJECTION", "3 AP", "Damage a chosen system."),
+    ]
+    start_y = content_rect.y + 96
+    for index, (ability, cost, description) in enumerate(rows):
+        rect = pygame.Rect(content_rect.x + 90, start_y + index * 78, content_rect.width - 180, 62)
+        draw_guide_panel(surface, rect)
+        draw_text(surface, font, ability, ORANGE, rect.x + 26, rect.y + 20)
+        draw_text(surface, small_font, cost, YELLOW, rect.x + 292, rect.y + 26)
+        draw_text(surface, small_font, description, TEXT, rect.x + 350, rect.y + 26)
+
+    footer = pygame.Rect(content_rect.x + 120, content_rect.bottom - 42, content_rect.width - 240, 44)
+    pygame.draw.rect(surface, (8, 14, 24), footer, border_radius=7)
+    pygame.draw.rect(surface, (48, 65, 91), footer, 1, 7)
+    draw_text(surface, small_font, "Matching specialty banks extra malware damage.", MUTED, footer.centerx, footer.centery, center=True)
+
+
+def draw_lab_guide(surface, title_font, font, small_font, state, active_tab):
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((0, 0, 0, 205))
+    surface.blit(overlay, (0, 0))
+
+    box = pygame.Rect(70, 54, 860, 580)
+    pygame.draw.rect(surface, (17, 25, 39), box, border_radius=10)
+    pygame.draw.rect(surface, (80, 120, 175), box, 2, 10)
+    pygame.draw.line(surface, (42, 56, 78), (box.x + 30, box.y + 78), (box.right - 30, box.y + 78), 1)
+
+    draw_text(surface, title_font, "Lab Guide", TEXT, box.centerx, box.y + 30, center=True)
+    draw_text(
+        surface,
+        small_font,
+        "Player command manual",
+        MUTED,
+        box.centerx,
+        box.y + 58,
+        center=True,
+    )
+    draw_text(surface, small_font, "Esc to close", MUTED, box.right - 82, box.y + 24, center=True)
+
+    lab_health = max(0, min(100, int(state.get("global_progress", 0) * 100)))
+    health_color = GREEN if lab_health >= 75 else YELLOW if lab_health >= 30 else RED
+    status_rect = pygame.Rect(box.x + 32, box.y + 22, 104, 30)
+    pygame.draw.rect(surface, (8, 14, 24), status_rect, border_radius=5)
+    pygame.draw.rect(surface, health_color, status_rect, 1, 5)
+    draw_text(surface, small_font, f"LAB {lab_health}%", health_color, status_rect.centerx, status_rect.centery, center=True)
+
+    draw_guide_tabs(surface, font, small_font, active_tab)
+    content_rect = pygame.Rect(box.x + 52, box.y + 130, box.width - 104, box.height - 170)
+
+    if active_tab == "roles":
+        draw_guide_roles(surface, font, small_font, content_rect)
+    elif active_tab == "defender":
+        draw_guide_defender(surface, font, small_font, content_rect)
+    elif active_tab == "controls":
+        draw_guide_controls(surface, font, small_font, content_rect)
+    elif active_tab == "attacker":
+        draw_guide_attacker(surface, font, small_font, content_rect)
+    else:
+        draw_guide_overview(surface, font, small_font, state, content_rect)
 def local_player_won(result, player):
     social_role = player.get("social_role", "")
     if result == "crewmate_win":
@@ -1240,6 +1502,7 @@ def main():
     pending_task = None
     answer = ""
     guide_open = False
+    guide_tab = "overview"
     sabotage_menu_open = False
     ability_target_mode = ""
     role_reveal = None
@@ -1272,6 +1535,14 @@ def main():
                 ):
                     role_reveal["started_at"] = now - role_reveal_total_seconds(role_reveal)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if guide_open:
+                    if GUIDE_BUTTON_RECT.collidepoint(event.pos):
+                        guide_open = False
+                        continue
+                    clicked_tab = guide_tab_at(event.pos)
+                    if clicked_tab:
+                        guide_tab = clicked_tab
+                    continue
                 if state.get("status") in ("win", "loss") and report_open:
                     total_pages = report_page_count(state)
                     if REPORT_CLOSE_RECT.collidepoint(event.pos):
@@ -1289,6 +1560,7 @@ def main():
                     continue
                 if GUIDE_BUTTON_RECT.collidepoint(event.pos):
                     guide_open = not guide_open
+                    guide_tab = "overview"
             elif event.type == pygame.KEYDOWN:
                 if state["status"] in ("win", "loss") and report_open:
                     total_pages = report_page_count(state)
@@ -2369,84 +2641,7 @@ def main():
         )
 
         if guide_open:
-            overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-            overlay.fill((0, 0, 0, 190))
-            screen.blit(overlay, (0, 0))
-            box = pygame.Rect(110, 75, 780, 560)
-            pygame.draw.rect(screen, PANEL, box, border_radius=8)
-            pygame.draw.rect(screen, (80, 120, 175), box, 3, 8)
-            draw_text(screen, title_font, "Lab Guide", TEXT, WINDOW_WIDTH // 2, 110, center=True)
-            left_x = 150
-            right_x = 520
-            y = 150
-
-            draw_text(screen, font, "Systems", YELLOW, left_x, y)
-            y += 30
-            for terminal_id in NORMAL_TERMINALS:
-                task = state.get("tasks", {}).get(terminal_id, {})
-                label = TERMINALS[terminal_id]["label"]
-                health = task.get("health", 0) if isinstance(task, dict) else 0
-                status = task.get("status", "UNKNOWN") if isinstance(task, dict) else "UNKNOWN"
-                draw_text(screen, small_font, f"{label}", TEXT, left_x + 20, y)
-                draw_text(screen, small_font, f"{health}% {status}", system_health_color(task, YELLOW), left_x + 190, y)
-                y += 24
-
-            y += 22
-            draw_text(screen, font, "Objectives", YELLOW, left_x, y)
-            y += 30
-            objective_lines = [
-                "Defender: recover as much health as possible before time ends.",
-                "Attacker: destroy as much health as possible before time ends.",
-                "At time 0, highest net recovery/damage wins.",
-                "Use E near the highlighted system.",
-            ]
-            for line in objective_lines:
-                for wrapped in wrapped_lines(small_font, line, 315):
-                    draw_text(screen, small_font, wrapped, TEXT, left_x + 20, y)
-                    y += 22
-
-            y = 150
-            draw_text(screen, font, "Controls", YELLOW, right_x, y)
-            y += 30
-            control_lines = [
-                "WASD / arrows: move",
-                "E: open nearby challenge",
-                "1-4: answer multiple choice",
-                "Enter: submit typed answer",
-                "X: attacker abilities",
-                "Esc: close panels",
-            ]
-            for line in control_lines:
-                draw_text(screen, small_font, line, TEXT, right_x + 20, y)
-                y += 24
-
-            y += 22
-            draw_text(screen, font, "Specialties", YELLOW, right_x, y)
-            y += 30
-            specialty_lines = [
-                "Python Engineer -> Data Center",
-                "Cryptographer -> Network Core",
-                "Network Analyst -> Power Grid",
-                "Matching system gives +5 bonus.",
-            ]
-            for line in specialty_lines:
-                draw_text(screen, small_font, line, TEXT, right_x + 20, y)
-                y += 24
-
-            y = 455
-            pygame.draw.line(screen, (80, 120, 175), (145, y - 18), (855, y - 18), 1)
-            draw_text(screen, font, "Attacker Abilities", YELLOW, left_x, y)
-            ability_lines = [
-                "BLACKOUT: 1 AP, darkens one defender screen.",
-                "FALSE_ALERT: 2 AP, forces a healthy system critical.",
-                "MALWARE_INJECTION: 3 AP, damages a chosen system.",
-            ]
-            y += 30
-            for line in ability_lines:
-                draw_text(screen, small_font, line, TEXT, left_x + 20, y)
-                y += 23
-            draw_text(screen, small_font, "Results show the correct answer, explanation, and real-world relevance.", MUTED, left_x + 20, 578)
-            draw_text(screen, small_font, "Esc to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
+            draw_lab_guide(screen, title_font, font, small_font, state, guide_tab)
 
         if report_open and state.get("status") in ("win", "loss"):
             report_page = max(0, min(report_page, report_page_count(state) - 1))
