@@ -86,8 +86,8 @@ Flow:
   - Power Grid: Reverse Engineering for firmware/control-flow repair and bypass tracing
 - After each challenge, players see the correct answer, explanation, and
   real-world cybersecurity relevance
-- After the round, the game-over screen shows strengths, weak topics, and a
-  scrollable missed-question review
+- After the round, the game-over screen can open a paginated full report with
+  strengths, weak topics, and missed-question review
 - Repair and attack cooldowns are tracked separately, so the other side can
   immediately contest the same system
 - Rounds last 200 seconds by default

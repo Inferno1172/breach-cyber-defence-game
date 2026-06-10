@@ -62,6 +62,11 @@ LAB_AMBIENT_PROPS = (
 TITLE_FONT_CANDIDATES = ("bahnschrift", "segoeuisemibold", "segoeui", "arial")
 UI_FONT_CANDIDATES = ("bahnschrift", "segoeui", "arial", "calibri")
 GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
+REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 135, WINDOW_HEIGHT - 76, 270, 40)
+REPORT_BOX_RECT = pygame.Rect(55, 55, WINDOW_WIDTH - 110, WINDOW_HEIGHT - 115)
+REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
+REPORT_PREV_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 185, WINDOW_HEIGHT - 78, 145, 38)
+REPORT_NEXT_RECT = pygame.Rect(WINDOW_WIDTH // 2 + 40, WINDOW_HEIGHT - 78, 145, 38)
 ATTACKER_ABILITY_ROWS = (
     ("BLACKOUT", 1, "Darken nearest defender screen"),
     ("FALSE_ALERT", 2, "Force a healthy system critical"),
@@ -185,6 +190,150 @@ def format_insight_list(rows, fallback):
     if not rows:
         return fallback
     return ", ".join(format_insight_topic(row) for row in rows[:2])
+
+
+def report_page_count(state):
+    insights = state.get("learning_insights", {})
+    own_insight = insights.get("self") or {}
+    mistakes = own_insight.get("mistakes", [])
+    return 1 + max(1, len(mistakes))
+
+
+def draw_wrapped_block(surface, font, text, color, x, y, max_width, line_height=22):
+    for line in wrapped_lines(font, str(text or ""), max_width):
+        draw_text(surface, font, line, color, x, y)
+        y += line_height
+    return y
+
+
+def draw_full_report(surface, title_font, font, small_font, state, page):
+    insights = state.get("learning_insights", {})
+    own_insight = insights.get("self") or {}
+    player_insights = insights.get("players", [])
+    mistakes = own_insight.get("mistakes", [])
+    total_pages = report_page_count(state)
+    page = max(0, min(page, total_pages - 1))
+
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((2, 5, 12, 238))
+    surface.blit(overlay, (0, 0))
+    pygame.draw.rect(surface, PANEL, REPORT_BOX_RECT, border_radius=8)
+    pygame.draw.rect(surface, (80, 120, 175), REPORT_BOX_RECT, 3, 8)
+    draw_text(surface, title_font, "Round Report", TEXT, WINDOW_WIDTH // 2, 95, center=True)
+    draw_text(surface, small_font, f"Page {page + 1} / {total_pages}", MUTED, WINDOW_WIDTH // 2, 132, center=True)
+
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_CLOSE_RECT, border_radius=5)
+    pygame.draw.rect(surface, (80, 120, 175), REPORT_CLOSE_RECT, 1, 5)
+    draw_text(surface, small_font, "Close", TEXT, REPORT_CLOSE_RECT.centerx, REPORT_CLOSE_RECT.centery, center=True)
+
+    content_x = REPORT_BOX_RECT.x + 48
+    content_y = 160
+    content_w = REPORT_BOX_RECT.width - 96
+
+    if page == 0:
+        attempts = own_insight.get("attempts", 0)
+        correct = own_insight.get("correct", 0)
+        accuracy = own_insight.get("accuracy", 0)
+        draw_text(surface, font, "Summary Statistics", YELLOW, content_x, content_y)
+        content_y += 42
+        if attempts:
+            draw_text(surface, font, f"You: {correct}/{attempts} correct ({accuracy}%)", TEXT, content_x, content_y)
+            content_y += 34
+            content_y = draw_wrapped_block(
+                surface,
+                small_font,
+                "Strong: " + format_insight_list(own_insight.get("strengths", []), "not enough correct answers yet"),
+                GREEN,
+                content_x,
+                content_y,
+                content_w,
+            )
+            content_y = draw_wrapped_block(
+                surface,
+                small_font,
+                "Review: " + format_insight_list(own_insight.get("weaknesses", []), "no weak topic found"),
+                ORANGE,
+                content_x,
+                content_y + 8,
+                content_w,
+            )
+        else:
+            draw_text(surface, font, "No challenge attempts recorded this round.", MUTED, content_x, content_y)
+            content_y += 34
+
+        content_y += 28
+        draw_text(surface, font, "Team Snapshot", YELLOW, content_x, content_y)
+        content_y += 36
+        for insight in player_insights[:8]:
+            name = insight.get("name", "Player")[:18]
+            attempts = insight.get("attempts", 0)
+            accuracy = insight.get("accuracy", 0)
+            line = f"{name}: {accuracy}% over {attempts} questions" if attempts else f"{name}: no attempts"
+            draw_text(surface, small_font, line, TEXT if attempts else MUTED, content_x + 18, content_y)
+            content_y += 25
+    else:
+        draw_text(surface, font, "Missed Question Review", YELLOW, content_x, content_y)
+        content_y += 42
+        if not mistakes:
+            draw_text(surface, font, "No wrong answers to review.", GREEN, content_x, content_y)
+        else:
+            mistake = mistakes[page - 1]
+            draw_text(
+                surface,
+                font,
+                f"{page}. {mistake.get('topic', 'Topic')} | {mistake.get('system', 'Lab')}",
+                YELLOW,
+                content_x,
+                content_y,
+            )
+            content_y += 42
+            draw_text(surface, small_font, "Question", MUTED, content_x, content_y)
+            content_y = draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("question", ""),
+                TEXT,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+            content_y += 26
+            draw_text(surface, small_font, "Your answer", MUTED, content_x, content_y)
+            content_y = draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("your_answer", "(blank)"),
+                ORANGE,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+            content_y += 26
+            draw_text(surface, small_font, "Correct answer", MUTED, content_x, content_y)
+            draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("correct_answer", ""),
+                GREEN,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+
+    prev_enabled = page > 0
+    next_enabled = page < total_pages - 1
+    prev_color = TEXT if prev_enabled else MUTED
+    next_color = TEXT if next_enabled else MUTED
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_PREV_RECT, border_radius=5)
+    pygame.draw.rect(surface, (80, 120, 175) if prev_enabled else (42, 56, 78), REPORT_PREV_RECT, 2, 5)
+    draw_text(surface, small_font, "Previous", prev_color, REPORT_PREV_RECT.centerx, REPORT_PREV_RECT.centery, center=True)
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_NEXT_RECT, border_radius=5)
+    pygame.draw.rect(surface, YELLOW if next_enabled else (42, 56, 78), REPORT_NEXT_RECT, 2, 5)
+    draw_text(surface, small_font, "Next", next_color, REPORT_NEXT_RECT.centerx, REPORT_NEXT_RECT.centery, center=True)
+    draw_text(surface, small_font, "Left/Right or A/D also change pages", MUTED, WINDOW_WIDTH // 2, WINDOW_HEIGHT - 28, center=True)
 
 
 def make_font(candidates, size, bold=False):
@@ -697,6 +846,8 @@ def main():
     insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
     insights_scroll_dragging = False
     insights_scroll_drag_offset = 0
+    report_open = False
+    report_page = 0
     notice = f"Connecting to {uri}..."
     notice_color = MUTED
     notice_until = 0
@@ -749,6 +900,19 @@ def main():
                     ratio = (thumb_y - insights_scroll_track_rect.y) / track_range
                     insights_scroll = int(ratio * insights_scroll_max)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if state.get("status") in ("win", "loss") and report_open:
+                    total_pages = report_page_count(state)
+                    if REPORT_CLOSE_RECT.collidepoint(event.pos):
+                        report_open = False
+                    elif REPORT_PREV_RECT.collidepoint(event.pos):
+                        report_page = max(0, report_page - 1)
+                    elif REPORT_NEXT_RECT.collidepoint(event.pos):
+                        report_page = min(total_pages - 1, report_page + 1)
+                    continue
+                if state.get("status") in ("win", "loss") and REPORT_BUTTON_RECT.collidepoint(event.pos):
+                    report_open = True
+                    report_page = 0
+                    continue
                 if state.get("status") in ("win", "loss"):
                     if insights_scroll_up_rect.collidepoint(event.pos):
                         insights_scroll = 0
@@ -774,7 +938,30 @@ def main():
                 if GUIDE_BUTTON_RECT.collidepoint(event.pos):
                     guide_open = not guide_open
             elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
+                if state["status"] in ("win", "loss") and report_open:
+                    total_pages = report_page_count(state)
+                    if event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                        report_open = False
+                    elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_PAGEUP):
+                        report_page = max(0, report_page - 1)
+                    elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_PAGEDOWN, pygame.K_SPACE):
+                        report_page = min(total_pages - 1, report_page + 1)
+                    elif event.key == pygame.K_HOME:
+                        report_page = 0
+                    elif event.key == pygame.K_END:
+                        report_page = total_pages - 1
+                    elif event.key == pygame.K_r:
+                        network.send({"type": "reset_game"})
+                        selected_role = ""
+                        report_open = False
+                        report_page = 0
+                        insights_scroll = 0
+                        insights_scroll_dragging = False
+                        set_player_fixing(player_visuals, player_id, False, now)
+                        popup = None
+                        result_popup = None
+                        pending_task = None
+                elif event.key == pygame.K_ESCAPE:
                     if sabotage_menu_open:
                         sabotage_menu_open = False
                         ability_target_mode = ""
@@ -796,6 +983,8 @@ def main():
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
                     selected_role = ""
+                    report_open = False
+                    report_page = 0
                     insights_scroll = 0
                     insights_scroll_dragging = False
                     set_player_fixing(player_visuals, player_id, False, now)
@@ -1062,6 +1251,8 @@ def main():
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
+                report_open = False
+                report_page = 0
                 insights_scroll = 0
                 set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
@@ -1887,13 +2078,24 @@ def main():
                     insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
                     insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
                     insights_scroll_max = 0
+                pygame.draw.rect(screen, (13, 20, 32), REPORT_BUTTON_RECT, border_radius=6)
+                pygame.draw.rect(screen, YELLOW, REPORT_BUTTON_RECT, 2, 6)
+                draw_text(
+                    screen,
+                    small_font,
+                    "View Full Report",
+                    YELLOW,
+                    REPORT_BUTTON_RECT.centerx,
+                    REPORT_BUTTON_RECT.centery,
+                    center=True,
+                )
                 draw_text(
                     screen,
                     small_font,
                     "Press R to reset the shared lab",
                     MUTED,
                     WINDOW_WIDTH // 2,
-                    674,
+                    684,
                     center=True,
                 )
 
@@ -1988,6 +2190,10 @@ def main():
                 y += 23
             draw_text(screen, small_font, "Results show the correct answer, explanation, and real-world relevance.", MUTED, left_x + 20, 578)
             draw_text(screen, small_font, "Esc to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
+
+        if report_open and state.get("status") in ("win", "loss"):
+            report_page = max(0, min(report_page, report_page_count(state) - 1))
+            draw_full_report(screen, title_font, font, small_font, state, report_page)
 
         if notice and (notice_until == 0 or now < notice_until):
             rendered_width = small_font.size(notice)[0]
