@@ -44,6 +44,7 @@ from config import (
     RECOVERY_INTERVAL_SECONDS,
     RECOVERY_TASK,
     REVIVE_RANGE,
+    ROLE_REVEAL_GRACE_SECONDS,
     SABOTAGE_COOLDOWN_SECONDS,
     SERVER_HOST,
     SERVER_PORT,
@@ -165,7 +166,7 @@ def now():
 def current_timer():
     if game_started_at is None:
         return GAME_DURATION_SECONDS
-    elapsed = now() - game_started_at
+    elapsed = max(0, now() - game_started_at)
     return max(0, GAME_DURATION_SECONDS - int(elapsed))
 
 
@@ -353,10 +354,17 @@ def openai_prompt(player, terminal_id, difficulty, profile, force_short_answer=F
     action = "attack" if player_attacks_system(player) else "repair"
     side = "Attacker" if action == "attack" else "Defender"
     focus = topic["attacker_focus"] if action == "attack" else topic["defender_focus"]
+    concept_rotation = ""
+    if terminal_id == "terminal_crypto":
+        concept_rotation = (
+            "Rotate Network Core questions across netcat, pwntools recvuntil, p64/packing, "
+            "buffer overflow, bounds checks, stack canary, NX/DEP, ASLR, ROP, format strings, "
+            "and safe input handling. Avoid asking about the exact same concept more than twice in a row. "
+        )
     if profile["wrong_streak"] > 0:
         adaptation = (
             f"The player recently missed {profile['last_missed_concept']}. "
-            "Ask a similar question that teaches the same idea with new values."
+            "Ask from the same skill family, but use a new angle or adjacent concept instead of repeating the exact wording."
         )
     elif profile["correct_streak"] >= 2:
         adaptation = (
@@ -381,6 +389,7 @@ def openai_prompt(player, terminal_id, difficulty, profile, force_short_answer=F
         f"Generate one fresh {difficulty} cybersecurity question for BREACH. "
         f"System: {system_name}. Domain: {topic['category']}. Player specialty: {specialty}. "
         f"Side: {side}. The question should be about {focus}. "
+        f"{concept_rotation}"
         "The hackathon challenge statement wants Python Basics, Reverse Engineering, Pwn / binary exploitation, "
         "or expandable cybersecurity domains, so keep the content practical and gameplay-friendly. "
         f"Attempts on this system: {profile['attempts']}. {adaptation} "
@@ -913,7 +922,7 @@ def start_game_after_vote_results():
         ability_blackouts.clear()
         assign_social_roles()
         game_status = "playing"
-        game_started_at = now()
+        game_started_at = now() + ROLE_REVEAL_GRACE_SECONDS
         recovery_task = {
             "active": False,
             "holder": None,

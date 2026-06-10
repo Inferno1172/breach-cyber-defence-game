@@ -47,7 +47,7 @@ Pressure pads and the Core Server were removed as unused visual clutter.
 Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
 After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
 Data Center questions focus on Python Basics.
-Network Core questions focus on Pwn / binary exploitation.
+Network Core questions rotate through netcat, recvuntil, p64/packing, overflows, bounds checks, canaries, NX/DEP, ASLR, ROP, format strings, and safe input handling.
 Power Grid questions focus on Reverse Engineering.
 Each system should have both Defender repair/defense questions and Attacker offense questions.
 
@@ -91,7 +91,8 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
-Role reveal starts with configurable GlitchIntro distortion, a 1.5-second black hold, and a circular spotlight reveal before fading in the assigned role.
+Role reveal starts with a dedicated `ASSIGNING ROLES / PREPARING MISSION` GlitchIntro layer, fades to black, eases in the role card for a cinematic hold, then fades into active play.
+The server gives the round timer a small role-reveal grace so players do not lose match time during the cinematic.
 Game-over screens use EndScreenAnimation: confetti for the local winning team and red glitch corruption for the local losing team.
 Avoid letting overlapping panels fight for the same input.
 

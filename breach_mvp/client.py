@@ -38,12 +38,18 @@ CURRENT_PLAYER_LABEL = (95, 230, 255)
 CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
 TERMINAL_SPRITE_HEIGHT = 136
-ROLE_REVEAL_SECONDS = 3.2
-ROLE_REVEAL_BLACK_SECONDS = 1.0
-ROLE_REVEAL_FADE_SECONDS = 0.45
-ROLE_REVEAL_GLITCH_SECONDS = 1.35
-ROLE_REVEAL_BLACK_HOLD_SECONDS = 1.5
-ROLE_REVEAL_SPOTLIGHT_SECONDS = 1.2
+ROLE_REVEAL_FADE_SECONDS = 0.3
+ROLE_REVEAL_CARD_HOLD_SECONDS = 2.3
+ROLE_REVEAL_EXIT_FADE_SECONDS = 0.3
+ROLE_REVEAL_SECONDS = (
+    ROLE_REVEAL_FADE_SECONDS
+    + ROLE_REVEAL_CARD_HOLD_SECONDS
+    + ROLE_REVEAL_EXIT_FADE_SECONDS
+)
+ROLE_REVEAL_BLACK_SECONDS = 0.25
+ROLE_REVEAL_GLITCH_SECONDS = 2.65
+ROLE_REVEAL_BLACK_HOLD_SECONDS = 0.25
+ROLE_REVEAL_SPOTLIGHT_SECONDS = 0.0
 GAME_OVER_ANIMATION_SECONDS = 6.0
 GAME_OVER_TRANSITION_SECONDS = 0.75
 WRONG_ANSWER_EFFECT_SECONDS = 0.55
@@ -75,7 +81,8 @@ GUIDE_TABS = (
     ("attacker", "Attacker"),
     ("controls", "Controls"),
 )
-REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 150, 330, 300, 46)
+REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 150, 378, 300, 46)
+RESULT_PANEL_RECT = pygame.Rect(135, 96, WINDOW_WIDTH - 270, 390)
 REPORT_BOX_RECT = pygame.Rect(55, 55, WINDOW_WIDTH - 110, WINDOW_HEIGHT - 115)
 REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
 REPORT_PREV_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 185, WINDOW_HEIGHT - 78, 145, 38)
@@ -729,12 +736,36 @@ class GlitchIntro:
 def role_reveal_total_seconds(reveal):
     intro = reveal.get("glitch_intro") if reveal else None
     intro_seconds = intro.duration if intro else 0.0
+    fallback_black_seconds = 0.0 if intro else ROLE_REVEAL_BLACK_SECONDS
     return (
         intro_seconds
         + ROLE_REVEAL_BLACK_HOLD_SECONDS
         + ROLE_REVEAL_SPOTLIGHT_SECONDS
+        + fallback_black_seconds
         + ROLE_REVEAL_SECONDS
     )
+
+
+def draw_role_reveal_intro_source(font, now):
+    source = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
+    source.fill((2, 5, 12))
+
+    for x in range(80, WINDOW_WIDTH, 140):
+        pulse = int(22 + 14 * (0.5 + 0.5 * math.sin(now * 2.2 + x * 0.02)))
+        pygame.draw.line(source, (18, 36, 56), (x, 95), (x, WINDOW_HEIGHT - 95), 1)
+        pygame.draw.circle(source, (40, 150, 210), (x, 210), 3)
+        pygame.draw.circle(source, (40, 150, 210), (x, 210), pulse, 1)
+    for y in range(130, WINDOW_HEIGHT, 96):
+        pygame.draw.line(source, (15, 31, 49), (70, y), (WINDOW_WIDTH - 70, y), 1)
+
+    core = pygame.Rect(0, 0, 360, 112)
+    core.center = (WINDOW_WIDTH // 2, WINDOW_HEIGHT // 2 - 18)
+    pygame.draw.rect(source, (7, 13, 24), core, border_radius=10)
+    pygame.draw.rect(source, (42, 56, 78), core, 1, 10)
+    pygame.draw.line(source, (95, 230, 255), (core.x + 38, core.y + 2), (core.right - 38, core.y + 2), 2)
+    draw_text(source, font, "ASSIGNING ROLES", TEXT, core.centerx, core.y + 36, center=True)
+    draw_text(source, font, "PREPARING MISSION", MUTED, core.centerx, core.y + 70, center=True)
+    return source
 
 
 def draw_spotlight_reveal(surface, source, progress, now):
@@ -770,27 +801,32 @@ def draw_spotlight_reveal(surface, source, progress, now):
 def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
     intro = reveal.get("glitch_intro")
     if intro and not intro.is_finished(now):
-        intro.draw(surface, surface.copy(), now, small_font)
+        intro.draw(surface, draw_role_reveal_intro_source(font, now), now, small_font)
         return
 
     intro_seconds = intro.duration if intro else 0.0
     transition_elapsed = max(0.0, now - reveal["started_at"] - intro_seconds)
-    source = surface.copy()
     if transition_elapsed < ROLE_REVEAL_BLACK_HOLD_SECONDS:
         surface.fill((0, 0, 0))
         return
 
     spotlight_elapsed = transition_elapsed - ROLE_REVEAL_BLACK_HOLD_SECONDS
-    if spotlight_elapsed < ROLE_REVEAL_SPOTLIGHT_SECONDS:
+    if ROLE_REVEAL_SPOTLIGHT_SECONDS > 0 and spotlight_elapsed < ROLE_REVEAL_SPOTLIGHT_SECONDS:
         draw_spotlight_reveal(
             surface,
-            source,
+            surface.copy(),
             spotlight_elapsed / ROLE_REVEAL_SPOTLIGHT_SECONDS,
             now,
         )
         return
 
     elapsed = max(0.0, spotlight_elapsed - ROLE_REVEAL_SPOTLIGHT_SECONDS)
+    if not intro:
+        if elapsed < ROLE_REVEAL_BLACK_SECONDS:
+            surface.fill((0, 0, 0))
+            return
+        elapsed -= ROLE_REVEAL_BLACK_SECONDS
+
     role = reveal["role"]
     specialty = reveal.get("specialty") or "Specialist"
     is_attacker = role == "impostor"
@@ -802,25 +838,19 @@ def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
         else "Repair systems and recover the most infrastructure before time expires."
     )
     tip = "Press X for abilities after earning points." if is_attacker else "Press E near highlighted systems to repair."
-    if intro:
-        black_alpha = max(
-            185,
-            220 - int(35 * min(1.0, elapsed / ROLE_REVEAL_FADE_SECONDS)),
-        )
-        card_progress = max(0.0, min(1.0, elapsed / ROLE_REVEAL_FADE_SECONDS))
-    elif elapsed < ROLE_REVEAL_BLACK_SECONDS:
-        black_alpha = 255
-        card_progress = 0.0
-    else:
-        fade_elapsed = elapsed - ROLE_REVEAL_BLACK_SECONDS
-        black_alpha = max(
-            185,
-            255 - int(70 * min(1.0, fade_elapsed / ROLE_REVEAL_FADE_SECONDS)),
-        )
-        card_progress = max(
+    fade_in = max(0.0, min(1.0, elapsed / ROLE_REVEAL_FADE_SECONDS))
+    exit_start = ROLE_REVEAL_FADE_SECONDS + ROLE_REVEAL_CARD_HOLD_SECONDS
+    if elapsed > exit_start:
+        fade_out = 1.0 - max(
             0.0,
-            min(1.0, (elapsed - ROLE_REVEAL_BLACK_SECONDS) / ROLE_REVEAL_FADE_SECONDS),
+            min(1.0, (elapsed - exit_start) / ROLE_REVEAL_EXIT_FADE_SECONDS),
         )
+    else:
+        fade_out = 1.0
+    fade_in_eased = 1.0 - (1.0 - fade_in) ** 3
+    fade_out_eased = fade_out * fade_out
+    card_progress = fade_in_eased * fade_out_eased
+    black_alpha = int(238 * fade_out_eased)
 
     overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
     overlay.fill((2, 5, 12, black_alpha))
@@ -830,7 +860,11 @@ def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
 
     card_alpha = int(255 * card_progress)
     card = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-    box = pygame.Rect(150, 135, 700, 380)
+    card_shift = int((1.0 - fade_in_eased) * 18 - (1.0 - fade_out_eased) * 10)
+    box = pygame.Rect(150, 135 + card_shift, 700, 380)
+    glow = pygame.Surface((box.width + 36, box.height + 36), pygame.SRCALPHA)
+    pygame.draw.rect(glow, (*accent, int(42 * card_progress)), glow.get_rect(), border_radius=14)
+    card.blit(glow, (box.x - 18, box.y - 18))
     pygame.draw.rect(card, (16, 24, 38, int(245 * card_progress)), box, border_radius=8)
     pygame.draw.rect(card, (*accent, card_alpha), box, 3, 8)
     pygame.draw.line(
@@ -1138,11 +1172,10 @@ def draw_guide_roles(surface, font, small_font, content_rect):
     for index, line in enumerate(attacker_lines):
         draw_text(surface, small_font, line, TEXT, attacker.x + 42, attacker.y + 78 + index * 32)
 
-    note = pygame.Rect(content_rect.x + 90, content_rect.bottom - 102, content_rect.width - 180, 66)
+    note = pygame.Rect(content_rect.x + 90, content_rect.bottom - 88, content_rect.width - 180, 52)
     pygame.draw.rect(surface, (8, 14, 24), note, border_radius=7)
     pygame.draw.rect(surface, (48, 65, 91), note, 1, 7)
-    draw_text(surface, small_font, "Roles are assigned after difficulty voting.", MUTED, note.centerx, note.y + 20, center=True)
-    draw_text(surface, small_font, "No kills or meetings in this build.", MUTED, note.centerx, note.y + 44, center=True)
+    draw_text(surface, small_font, "Roles are assigned after difficulty voting.", MUTED, note.centerx, note.centery, center=True)
 
 
 def draw_guide_defender(surface, font, small_font, content_rect):
@@ -2562,13 +2595,25 @@ def main():
                 title_color = GREEN if defenders_won else ORANGE
                 if not player_won:
                     title_color = RED
+                panel = RESULT_PANEL_RECT
+                shadow = panel.move(0, 8)
+                pygame.draw.rect(screen, (2, 5, 11), shadow, border_radius=12)
+                pygame.draw.rect(screen, (13, 20, 32), panel, border_radius=12)
+                pygame.draw.rect(screen, (48, 65, 91), panel, 1, 12)
+                pygame.draw.line(
+                    screen,
+                    title_color,
+                    (panel.x + 46, panel.y + 2),
+                    (panel.right - 46, panel.y + 2),
+                    3,
+                )
                 draw_text(
                     screen,
-                    title_font,
-                    title,
-                    (3, 7, 12),
-                    WINDOW_WIDTH // 2 + 2,
-                    132,
+                    small_font,
+                    "MISSION RESULT",
+                    MUTED,
+                    panel.centerx,
+                    panel.y + 38,
                     center=True,
                 )
                 draw_text(
@@ -2576,8 +2621,8 @@ def main():
                     title_font,
                     title,
                     title_color,
-                    WINDOW_WIDTH // 2,
-                    130,
+                    panel.centerx,
+                    panel.y + 88,
                     center=True,
                 )
                 draw_text(
@@ -2585,26 +2630,37 @@ def main():
                     font,
                     detail,
                     TEXT,
-                    WINDOW_WIDTH // 2,
-                    185,
+                    panel.centerx,
+                    panel.y + 142,
                     center=True,
                 )
+                badge = pygame.Rect(0, 0, 250, 34)
+                badge.center = (panel.centerx, panel.y + 184)
+                pygame.draw.rect(screen, (8, 14, 24), badge, border_radius=17)
+                pygame.draw.rect(screen, title_color, badge, 1, 17)
                 draw_text(
                     screen,
                     small_font,
                     score_line,
                     YELLOW,
-                    WINDOW_WIDTH // 2,
-                    215,
+                    badge.centerx,
+                    badge.centery,
                     center=True,
+                )
+                pygame.draw.line(
+                    screen,
+                    (42, 56, 78),
+                    (panel.x + 70, panel.y + 226),
+                    (panel.right - 70, panel.y + 226),
+                    1,
                 )
                 draw_text(
                     screen,
-                    font,
-                    "Open the full report for player insights, missed questions, and team performance.",
+                    small_font,
+                    "Review your stats, missed questions, and team performance.",
                     TEXT,
-                    WINDOW_WIDTH // 2,
-                    292,
+                    panel.centerx,
+                    panel.y + 256,
                     center=True,
                 )
                 pygame.draw.rect(screen, (13, 20, 32), REPORT_BUTTON_RECT, border_radius=6)
@@ -2623,8 +2679,8 @@ def main():
                     small_font,
                     "Press R to reset the shared lab",
                     MUTED,
-                    WINDOW_WIDTH // 2,
-                    402,
+                    panel.centerx,
+                    panel.y + 356,
                     center=True,
                 )
 

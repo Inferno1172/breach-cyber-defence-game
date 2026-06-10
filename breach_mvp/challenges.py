@@ -149,8 +149,8 @@ TERMINAL_TOPICS = {
         "category": "Pwn / Binary Exploitation",
         "system": "Network Core",
         "track": "pwn",
-        "defender_focus": "hardening network-facing binaries with bounds checks, canaries, NX, and safer input handling",
-        "attacker_focus": "understanding netcat, pwntools, payload packing, and exploit primitives against services",
+        "defender_focus": "hardening network-facing binaries with bounds checks, stack canaries, NX/DEP, ASLR, and safer input handling",
+        "attacker_focus": "understanding netcat, pwntools recvuntil, p64 packing, buffer overflows, ROP, and format-string primitives",
     },
     "terminal_network": {
         "role": "Network Analyst",
@@ -222,6 +222,14 @@ TERMINOLOGY_CHALLENGES = {
     "terminal_crypto": {
         "repair": [
             {
+                "term": "bounds",
+                "question": "One word: What checks stop code from reading or writing past a buffer limit?",
+                "aliases": ["bound"],
+                "explanation": "Bounds checks compare input length or indexes against valid limits before copying or accessing memory.",
+                "hint": "They define the safe limits.",
+                "relevance": "Bounds checks are one of the clearest defenses against buffer overflows in network services.",
+            },
+            {
                 "term": "canary",
                 "question": "One word: What stack value is checked before return to detect buffer overflows?",
                 "aliases": ["cookie"],
@@ -245,8 +253,48 @@ TERMINOLOGY_CHALLENGES = {
                 "hint": "It means non-executable.",
                 "relevance": "NX blocks many classic shellcode injection attacks.",
             },
+            {
+                "term": "DEP",
+                "question": "One acronym: What Windows-style mitigation name also prevents data pages from executing?",
+                "aliases": ["nx"],
+                "explanation": "DEP, like NX, marks data memory as non-executable so injected bytes cannot run as code.",
+                "hint": "Data Execution Prevention.",
+                "relevance": "DEP/NX is a core mitigation against classic shellcode execution.",
+            },
+            {
+                "term": "fgets",
+                "question": "One word: Which C function can read input with a size limit for safer buffers?",
+                "aliases": [],
+                "explanation": "fgets accepts a maximum length, unlike unsafe unbounded input routines.",
+                "hint": "It starts with f and gets a string.",
+                "relevance": "Safer input handling lowers the risk of overflowing fixed-size buffers.",
+            },
         ],
         "attack": [
+            {
+                "term": "netcat",
+                "question": "One word: Which tool commonly connects to raw TCP challenge services?",
+                "aliases": ["nc"],
+                "explanation": "netcat opens raw network connections and is commonly used in beginner pwn challenges.",
+                "hint": "It is often shortened to nc.",
+                "relevance": "Many pwn exercises start by connecting to a service and observing its prompts.",
+            },
+            {
+                "term": "recvuntil",
+                "question": "One word: Which pwntools method waits until a chosen marker appears?",
+                "aliases": [],
+                "explanation": "recvuntil reads data until a delimiter appears, helping exploit scripts stay synchronized.",
+                "hint": "It receives until a marker.",
+                "relevance": "Reliable exploit scripts often wait for prompts before sending the next payload.",
+            },
+            {
+                "term": "p64",
+                "question": "One helper: Which pwntools function packs a 64-bit value for a payload?",
+                "aliases": [],
+                "explanation": "p64 packs integers into 64-bit little-endian bytes for 64-bit exploit payloads.",
+                "hint": "The name includes 64.",
+                "relevance": "Packing addresses correctly is essential in many binary exploitation exercises.",
+            },
             {
                 "term": "payload",
                 "question": "One word: What exploit input is sent to trigger a control-flow change?",
@@ -270,6 +318,22 @@ TERMINOLOGY_CHALLENGES = {
                 "explanation": "ROP chains small existing code gadgets to perform actions without injecting new code.",
                 "hint": "Return-oriented programming.",
                 "relevance": "ROP explains how attackers may bypass non-executable memory protections.",
+            },
+            {
+                "term": "overflow",
+                "question": "One word: What bug happens when data writes past the end of a buffer?",
+                "aliases": [],
+                "explanation": "A buffer overflow writes outside the intended memory region and may corrupt nearby data.",
+                "hint": "The buffer gets too full.",
+                "relevance": "Buffer overflows are a foundational concept in pwn and memory-safety training.",
+            },
+            {
+                "term": "format",
+                "question": "One word: What string bug family abuses printf-style placeholders?",
+                "aliases": ["printf"],
+                "explanation": "Format-string bugs happen when user input is used as the printf format itself.",
+                "hint": "Think printf placeholders.",
+                "relevance": "Format-string vulnerabilities can leak memory and sometimes write memory.",
             },
         ],
     },
@@ -499,12 +563,13 @@ def generated_python_challenge(difficulty, action):
 
 def generated_crypto_challenge(difficulty, action):
     if action == "attack":
+        choices = []
         if difficulty == "easy":
             host = random.choice(("core.lab", "10.0.0.5", "service.local"))
             port = random.choice(("31337", "4444", "9001"))
             correct = f"nc {host} {port}"
             options, answers = shuffled_options(correct, [f"ssh {host} {port}", f"ping {host}:{port}", f"curl {port} {host}"])
-            return {
+            choices.append({
                 "title": "Service Connect",
                 "question": f"Which command connects to the Network Core challenge service at {host} port {port}?",
                 "options": options,
@@ -513,11 +578,36 @@ def generated_crypto_challenge(difficulty, action):
                 "explanation": "netcat is commonly used to connect to raw TCP services during pwn challenges.",
                 "hint": "The short command is often called nc.",
                 "concept": "netcat",
-            }
+            })
+            correct = "writing 80 bytes into a 32-byte buffer"
+            options, answers = shuffled_options(correct, ["closing a socket", "checking a username", "printing a banner"])
+            choices.append({
+                "title": "Overflow Trigger",
+                "question": "Which input pattern best describes a buffer overflow attempt against the Network Core?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "A buffer overflow sends more data than a fixed buffer can safely hold.",
+                "hint": "Look for data that exceeds the buffer size.",
+                "concept": "buffer overflow",
+            })
+            correct = "printf(user_input)"
+            options, answers = shuffled_options(correct, ["printf(\"%s\", user_input)", "fgets(buf, sizeof(buf), stdin)", "puts(\"ready\")"])
+            choices.append({
+                "title": "Format String Bug",
+                "question": "Which C pattern can create a format-string vulnerability if user_input contains %x or %s?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "Using user input as the format string lets attackers control printf-style placeholders.",
+                "hint": "The unsafe option uses user input as the format itself.",
+                "concept": "format string",
+            })
+            return random.choice(choices)
         if difficulty == "medium":
             correct = "recvuntil(b'> ')"
             options, answers = shuffled_options(correct, ["sendline(b'id')", "p64(0x401000)", "process('./svc')"])
-            return {
+            choices.append({
                 "title": "Pwntools Sync",
                 "question": "In pwntools, which call waits for a Network Core service prompt before sending a payload?",
                 "options": options,
@@ -526,26 +616,116 @@ def generated_crypto_challenge(difficulty, action):
                 "explanation": "recvuntil() reads from the target until the chosen marker appears, keeping exploit scripts synchronized.",
                 "hint": "Look for the receive method.",
                 "concept": "pwntools receive",
-            }
-        value = random.choice(("0x401050", "0xdeadbeef", "0x41414141"))
-        correct = f"p64({value})"
-        options, answers = shuffled_options(correct, [f"p32({value})", f"u64({value})", f"recvuntil({value})"])
-        return {
-            "title": "Payload Packing",
-            "question": f"Which pwntools helper packs {value} as a 64-bit little-endian value for a payload?",
+            })
+            value = random.choice(("0x401050", "0xdeadbeef", "0x41414141"))
+            correct = f"p64({value})"
+            options, answers = shuffled_options(correct, [f"p32({value})", f"u64({value})", f"recvuntil({value})"])
+            choices.append({
+                "title": "Payload Packing",
+                "question": f"Which pwntools helper packs {value} as a 64-bit little-endian value for a payload?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "p64() packs integers into 64-bit little-endian bytes, a common step in 64-bit exploit payloads.",
+                "hint": "The helper name includes the target bit width.",
+                "concept": "payload packing",
+            })
+            correct = "%x %x %x"
+            options, answers = shuffled_options(correct, ["AAAA", "exit", "help"])
+            choices.append({
+                "title": "Format Leak Probe",
+                "question": "If a Network Core service unsafely calls printf(user_input), which input may leak stack values?",
+                "options": options,
+                "answers": answers,
+                "answer": correct,
+                "explanation": "Format placeholders such as %x can cause printf to read and print stack data.",
+                "hint": "Choose the input made of printf placeholders.",
+                "concept": "format string",
+            })
+            return random.choice(choices)
+        value = random.choice(("0x401050", "0x400890", "0x7ffff7dd18b0"))
+        correct = "chain existing code gadgets"
+        options, answers = shuffled_options(correct, ["inject Python source", "rename the binary", "open a second terminal"])
+        choices.append({
+            "title": "ROP Strategy",
+            "question": "What does a ROP attack do when NX blocks injected shellcode?",
             "options": options,
             "answers": answers,
             "answer": correct,
-            "explanation": "p64() packs integers into 64-bit little-endian bytes, a common step in 64-bit exploit payloads.",
-            "hint": "The helper name includes the target bit width.",
+            "explanation": "Return-oriented programming chains existing instruction snippets, often ending in ret.",
+            "hint": "ROP reuses code already in memory.",
+            "concept": "rop",
+        })
+        correct = "leak an address"
+        options, answers = shuffled_options(correct, ["disable logging", "increase timeout", "change the hostname"])
+        choices.append({
+            "title": "ASLR Bypass Idea",
+            "question": "What information helps an exploit calculate useful addresses when ASLR is enabled?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "An address leak can reveal where code or libraries landed despite ASLR.",
+            "hint": "ASLR randomizes addresses, so attackers want one revealed.",
+            "concept": "aslr bypass",
+        })
+        correct = f"p64({value})"
+        options, answers = shuffled_options(correct, [f"p32({value})", f"u64({value})", f"recvuntil({value})"])
+        choices.append({
+            "title": "64-bit Address Packing",
+            "question": f"Which pwntools helper packs address {value} into a 64-bit payload slot?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "p64() packs a 64-bit value into the byte order expected by typical 64-bit Linux targets.",
+            "hint": "The helper name includes 64.",
             "concept": "payload packing",
-        }
+        })
+        return random.choice(choices)
 
+    choices = []
     if difficulty == "easy":
+        correct = "check the input length before copying"
+        options, answers = shuffled_options(correct, ["copy until the program crashes", "disable compiler warnings", "print the input twice"])
+        choices.append({
+            "title": "Bounds Check",
+            "question": "Which defensive step helps prevent a Network Core buffer overflow?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "Checking length before copying keeps data within the destination buffer's bounds.",
+            "hint": "Pick the option that checks size before copy.",
+            "concept": "bounds checks",
+        })
+        correct = "fgets(buf, sizeof(buf), stdin)"
+        options, answers = shuffled_options(correct, ["gets(buf)", "strcpy(buf, input)", "scanf(\"%s\", buf)"])
+        choices.append({
+            "title": "Safe Input Handling",
+            "question": "Which C input pattern is safest for reading into a fixed Network Core buffer?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "fgets with sizeof(buf) limits how much input is copied into the buffer.",
+            "hint": "Choose the option with an explicit size limit.",
+            "concept": "safe input handling",
+        })
+        correct = "buffer overflow"
+        options, answers = shuffled_options(correct, ["race condition", "phishing email", "weak password"])
+        choices.append({
+            "title": "Bug Identification",
+            "question": "What vulnerability happens when input writes past a fixed-size buffer?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "A buffer overflow corrupts memory outside the intended buffer.",
+            "hint": "The buffer receives too much data.",
+            "concept": "buffer overflow",
+        })
+        return random.choice(choices)
+    if difficulty == "medium":
         correct = "stack canary"
         options, answers = shuffled_options(correct, ["hard-coded password", "debug print", "larger banner"])
-        return {
-            "title": "Overflow Mitigation",
+        choices.append({
+            "title": "Canary Check",
             "question": "Which mitigation helps detect stack buffer overflows in a Network Core binary?",
             "options": options,
             "answers": answers,
@@ -553,32 +733,69 @@ def generated_crypto_challenge(difficulty, action):
             "explanation": "A stack canary is checked before return; if an overflow changes it, the program aborts.",
             "hint": "It guards the stack near return data.",
             "concept": "stack canary",
-        }
-    if difficulty == "medium":
-        correct = "fgets(buf, sizeof(buf), stdin)"
-        options, answers = shuffled_options(correct, ["gets(buf)", "strcpy(buf, input)", "scanf(\"%s\", buf)"])
-        return {
-            "title": "Safer Input",
-            "question": "Which C input pattern is safest for reading into a fixed Network Core buffer?",
+        })
+        correct = "ASLR"
+        options, answers = shuffled_options(correct, ["ASCII", "HTTP", "SMTP"])
+        choices.append({
+            "title": "Address Randomization",
+            "question": "Which mitigation randomizes where code and libraries load in memory?",
             "options": options,
             "answers": answers,
             "answer": correct,
-            "explanation": "fgets with sizeof(buf) limits how much input is copied into the buffer.",
-            "hint": "Choose the option with an explicit size limit.",
-            "concept": "bounded input",
-        }
-    correct = "NX / non-executable stack"
-    options, answers = shuffled_options(correct, ["printf debugging", "shorter hostname", "ASCII-only banner"])
-    return {
-        "title": "Shellcode Defense",
-        "question": "Which mitigation blocks injected stack bytes from executing as code in a Network Core service?",
+            "explanation": "ASLR randomizes memory layout so hard-coded exploit addresses become unreliable.",
+            "hint": "Address Space Layout Randomization.",
+            "concept": "aslr",
+        })
+        correct = "NX / DEP"
+        options, answers = shuffled_options(correct, ["larger stack", "debug symbols", "longer hostname"])
+        choices.append({
+            "title": "Executable Memory Policy",
+            "question": "Which mitigation stops injected stack data from running as instructions?",
+            "options": options,
+            "answers": answers,
+            "answer": correct,
+            "explanation": "NX or DEP marks data memory as non-executable, blocking many shellcode attacks.",
+            "hint": "It makes data memory non-executable.",
+            "concept": "nx dep",
+        })
+        return random.choice(choices)
+    correct = "printf(\"%s\", user_input)"
+    options, answers = shuffled_options(correct, ["printf(user_input)", "printf(argv[1])", "syslog(user_input)"])
+    choices.append({
+        "title": "Format String Defense",
+        "question": "Which pattern safely prints untrusted text without treating it as a printf format string?",
         "options": options,
         "answers": answers,
         "answer": correct,
-        "explanation": "NX marks memory regions such as the stack as non-executable, blocking classic injected shellcode.",
-        "hint": "It controls whether memory can execute instructions.",
-        "concept": "nx",
-    }
+        "explanation": "Using a fixed format string keeps user text as data instead of format instructions.",
+        "hint": "The safe version uses %s as the fixed format.",
+        "concept": "format string defense",
+    })
+    correct = "ASLR"
+    options, answers = shuffled_options(correct, ["netcat", "recvuntil", "printf"])
+    choices.append({
+        "title": "ROP Hardening",
+        "question": "Which mitigation makes fixed ROP gadget addresses unreliable between runs?",
+        "options": options,
+        "answers": answers,
+        "answer": correct,
+        "explanation": "ASLR changes load addresses, so attackers cannot rely on one fixed gadget location.",
+        "hint": "It randomizes addresses.",
+        "concept": "aslr",
+    })
+    correct = "bounds checks and safe input functions"
+    options, answers = shuffled_options(correct, ["turn off NX", "remove canaries", "print raw user input"])
+    choices.append({
+        "title": "Overflow Prevention",
+        "question": "What should defenders combine to reduce buffer-overflow risk in Network Core services?",
+        "options": options,
+        "answers": answers,
+        "answer": correct,
+        "explanation": "Bounds checks plus size-limited input functions prevent many writes past fixed buffers.",
+        "hint": "Choose the option about limiting input size.",
+        "concept": "bounds checks",
+    })
+    return random.choice(choices)
 
 
 def generated_network_challenge(difficulty, action):
