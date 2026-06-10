@@ -162,6 +162,173 @@ TERMINAL_TOPICS = {
     },
 }
 
+TERMINOLOGY_CHANCE = 0.35
+
+TERMINOLOGY_CHALLENGES = {
+    "terminal_python": {
+        "repair": [
+            {
+                "term": "patch",
+                "question": "One word: What do defenders apply to fix a known software vulnerability?",
+                "aliases": ["patching", "patches"],
+                "explanation": "A patch updates vulnerable code so a known weakness can no longer be abused.",
+                "hint": "It is a software fix.",
+                "relevance": "Patching is one of the most common real-world defense tasks after a vulnerability is found.",
+            },
+            {
+                "term": "hash",
+                "question": "One word: What fixed-length fingerprint helps verify that a log or file has not changed?",
+                "aliases": ["hashing"],
+                "explanation": "A hash is a deterministic fingerprint of data, so changes produce a different value.",
+                "hint": "Incident responders compare this fingerprint.",
+                "relevance": "Hashes help defenders verify integrity for logs, backups, and deployed code.",
+            },
+            {
+                "term": "venv",
+                "question": "One word: What Python environment folder isolates project dependencies?",
+                "aliases": ["virtualenv"],
+                "explanation": "A venv keeps dependencies isolated so one project does not break another.",
+                "hint": "Python projects often create a .venv folder.",
+                "relevance": "Isolated environments make repair scripts easier to reproduce and audit.",
+            },
+        ],
+        "attack": [
+            {
+                "term": "eval",
+                "question": "One word: Which Python function executes a string as code and is dangerous with user input?",
+                "aliases": [],
+                "explanation": "eval() runs text as Python code, so attacker-controlled text can become code execution.",
+                "hint": "It evaluates text.",
+                "relevance": "Unsafe eval is a classic example of turning user input into executable behavior.",
+            },
+            {
+                "term": "token",
+                "question": "One word: What secret value often proves an API request is authorized?",
+                "aliases": ["key", "apikey", "api_key"],
+                "explanation": "A token is a secret credential used to authorize requests or sessions.",
+                "hint": "APIs often send it with requests.",
+                "relevance": "Leaked tokens can let attackers impersonate services or users.",
+            },
+            {
+                "term": "pickle",
+                "question": "One word: Which Python module is risky when loading untrusted serialized objects?",
+                "aliases": [],
+                "explanation": "pickle can execute code while recreating Python objects from serialized data.",
+                "hint": "It serializes Python objects.",
+                "relevance": "Unsafe deserialization is a real attack path in Python services.",
+            },
+        ],
+    },
+    "terminal_crypto": {
+        "repair": [
+            {
+                "term": "canary",
+                "question": "One word: What stack value is checked before return to detect buffer overflows?",
+                "aliases": ["cookie"],
+                "explanation": "A stack canary changes if an overflow reaches saved control data, causing the program to abort.",
+                "hint": "It guards the stack.",
+                "relevance": "Canaries are a common binary-hardening mitigation for memory-corruption bugs.",
+            },
+            {
+                "term": "ASLR",
+                "question": "One acronym: Which mitigation randomizes memory addresses?",
+                "aliases": [],
+                "explanation": "ASLR randomizes where code and data live in memory, making exploits less predictable.",
+                "hint": "Address Space Layout Randomization.",
+                "relevance": "ASLR makes reliable exploitation harder for attackers.",
+            },
+            {
+                "term": "NX",
+                "question": "One acronym: Which mitigation marks stack memory as non-executable?",
+                "aliases": ["dep"],
+                "explanation": "NX prevents injected stack bytes from running as instructions.",
+                "hint": "It means non-executable.",
+                "relevance": "NX blocks many classic shellcode injection attacks.",
+            },
+        ],
+        "attack": [
+            {
+                "term": "payload",
+                "question": "One word: What exploit input is sent to trigger a control-flow change?",
+                "aliases": [],
+                "explanation": "A payload is the crafted data an exploit sends to reach the desired effect.",
+                "hint": "It is the crafted exploit data.",
+                "relevance": "Understanding payloads helps explain how binary exploitation works.",
+            },
+            {
+                "term": "shellcode",
+                "question": "One word: What are injected machine-code bytes commonly called?",
+                "aliases": [],
+                "explanation": "Shellcode is machine code used as part of an exploit payload.",
+                "hint": "It often tries to spawn a shell.",
+                "relevance": "Shellcode is a core term in pwn and exploit-development challenges.",
+            },
+            {
+                "term": "ROP",
+                "question": "One acronym: What technique chains existing instruction snippets ending in ret?",
+                "aliases": [],
+                "explanation": "ROP chains small existing code gadgets to perform actions without injecting new code.",
+                "hint": "Return-oriented programming.",
+                "relevance": "ROP explains how attackers may bypass non-executable memory protections.",
+            },
+        ],
+    },
+    "terminal_network": {
+        "repair": [
+            {
+                "term": "firmware",
+                "question": "One word: What embedded-device software do analysts inspect before restoring a controller?",
+                "aliases": [],
+                "explanation": "Firmware is software stored on a device that controls its low-level behavior.",
+                "hint": "It runs on embedded devices.",
+                "relevance": "Firmware review is important when restoring critical systems safely.",
+            },
+            {
+                "term": "checksum",
+                "question": "One word: What value can verify that firmware bytes have not changed?",
+                "aliases": ["hash"],
+                "explanation": "A checksum summarizes data so analysts can detect accidental or malicious changes.",
+                "hint": "It checks integrity.",
+                "relevance": "Integrity checks help defenders confirm trusted firmware before redeployment.",
+            },
+            {
+                "term": "strings",
+                "question": "One word: What readable byte sequences do analysts extract from a binary first?",
+                "aliases": [],
+                "explanation": "Strings can reveal messages, URLs, commands, or passwords embedded in a binary.",
+                "hint": "It is also the name of a common reversing tool.",
+                "relevance": "String extraction is a fast first step in malware and firmware triage.",
+            },
+        ],
+        "attack": [
+            {
+                "term": "patch",
+                "question": "One word: What operation changes binary bytes to alter program behavior?",
+                "aliases": ["patching"],
+                "explanation": "Patching modifies a binary, often to change checks, branches, or constants.",
+                "hint": "Reverse engineers may do this to bypass a check.",
+                "relevance": "Binary patching demonstrates how small code changes can affect system behavior.",
+            },
+            {
+                "term": "XOR",
+                "question": "One acronym: What reversible operation often hides constants in beginner reversing challenges?",
+                "aliases": [],
+                "explanation": "XOR can hide data and then reveal it again by applying the same key.",
+                "hint": "It is written with the ^ operator in C and Python.",
+                "relevance": "XOR is common in simple obfuscation and reverse-engineering puzzles.",
+            },
+            {
+                "term": "debugging",
+                "question": "One word: What means stepping through code while it runs?",
+                "aliases": ["debug"],
+                "explanation": "Debugging lets analysts inspect program state while instructions execute.",
+                "hint": "A debugger is used for it.",
+                "relevance": "Debugging is a practical way to understand suspicious or unknown binaries.",
+            },
+        ],
+    },
+}
+
 RECOVERY_CHALLENGE = {
     "id": "recovery_forensics",
     "title": "Recovery Beacon Trace",
@@ -216,6 +383,22 @@ def shuffled_options(correct, distractors):
     answer_index = options.index(str(correct))
     answer_letter = chr(ord("a") + answer_index)
     return options, [str(correct), answer_letter, str(answer_index + 1)]
+
+
+def generated_terminology_challenge(terminal_id, action):
+    item = random.choice(TERMINOLOGY_CHALLENGES[terminal_id][action])
+    answers = [item["term"], *item.get("aliases", [])]
+    return {
+        "title": f"Terminology: {item['term']}",
+        "question": item["question"],
+        "options": [],
+        "answers": answers,
+        "answer": item["term"],
+        "explanation": item["explanation"],
+        "hint": item["hint"],
+        "concept": f"terminology:{item['term'].casefold()}",
+        "relevance": item["relevance"],
+    }
 
 
 def generated_python_challenge(difficulty, action):
@@ -483,14 +666,17 @@ def generated_network_challenge(difficulty, action):
     }
 
 
-def make_local_challenge(terminal_id, difficulty, profile=None, action="repair"):
+def make_local_challenge(terminal_id, difficulty, profile=None, action="repair", force_terminology=False):
     generators = {
         "terminal_python": generated_python_challenge,
         "terminal_crypto": generated_crypto_challenge,
         "terminal_network": generated_network_challenge,
     }
     topic = TERMINAL_TOPICS[terminal_id]
-    details = generators[terminal_id](difficulty, action)
+    if force_terminology or random.random() < TERMINOLOGY_CHANCE:
+        details = generated_terminology_challenge(terminal_id, action)
+    else:
+        details = generators[terminal_id](difficulty, action)
     side = "Attack" if action == "attack" else "Defense"
     return {
         "id": f"local_{terminal_id}_{action}_{difficulty}_{random.randint(1000, 9999)}",
@@ -504,7 +690,7 @@ def make_local_challenge(terminal_id, difficulty, profile=None, action="repair")
         "answers": details["answers"],
         "answer": details["answer"],
         "explanation": details["explanation"],
-        "relevance": relevance_for(topic["role"], topic["category"]),
+        "relevance": details.get("relevance") or relevance_for(topic["role"], topic["category"]),
         "hint": details["hint"],
         "fragment": get_challenge(terminal_id, difficulty)["fragment"],
         "concept": details["concept"],

@@ -8,8 +8,9 @@ requests. The server validates repairs, attacks, ability effects, system
 health, collisions, cooldowns, and win/loss state.
 
 The facility is a cybersecurity research lab. Defenders repair systems,
-recover infrastructure, and restore the lab to 100%. The attacker disrupts
-systems, launches cyber attacks, and tries to reduce system integrity to 0%.
+recover infrastructure, and try to finish the timed round with the strongest
+lab health. The attacker disrupts systems, launches cyber attacks, and tries
+to cause the most net damage before the clock expires.
 
 The three infrastructure systems are:
 
@@ -85,10 +86,17 @@ Flow:
   - Power Grid: Reverse Engineering for firmware/control-flow repair and bypass tracing
 - After each challenge, players see the correct answer, explanation, and
   real-world cybersecurity relevance
+- After the round, the game-over screen shows strengths, weak topics, and a
+  scrollable missed-question review
 - Repair and attack cooldowns are tracked separately, so the other side can
   immediately contest the same system
-- Defenders win when Data Center, Network Core, and Power Grid all reach 100%
-- Attackers win when Data Center, Network Core, and Power Grid all reach 0%
+- Rounds last 200 seconds by default
+- Defenders win at time 0 if the lab has net recovered or held above the
+  starting health baseline
+- Attackers win at time 0 if the lab has net damage below the starting health
+  baseline
+- A round can still end early if every system reaches 100% or every system
+  reaches 0%
 - Attacker challenges award Attack Points instead of direct damage
 - Attacker can spend Attack Points on BLACKOUT, FALSE_ALERT, and
   MALWARE_INJECTION

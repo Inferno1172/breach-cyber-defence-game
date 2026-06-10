@@ -15,7 +15,7 @@ INTERACTION_RANGE = 120
 TERMINAL_WIDTH = 140
 TERMINAL_HEIGHT = 72
 TERMINAL_COLLISION_PADDING = 8
-GAME_DURATION_SECONDS = 300
+GAME_DURATION_SECONDS = 200
 MIN_PLAYERS = 3
 DIFFICULTIES = ("easy", "medium", "hard")
 TASK_COOLDOWN_SECONDS = 30
@@ -49,20 +49,20 @@ SPAWN_POINTS = (
 TERMINALS = {
     "terminal_python": {
         "label": "Data Center",
-        "x": 150,
-        "y": 250,
+        "x": 180,
+        "y": 235,
         "color": (70, 150, 255),
     },
     "terminal_crypto": {
         "label": "Network Core",
-        "x": 450,
-        "y": 250,
+        "x": 500,
+        "y": 235,
         "color": (190, 100, 255),
     },
     "terminal_network": {
         "label": "Power Grid",
-        "x": 750,
-        "y": 250,
+        "x": 820,
+        "y": 235,
         "color": (70, 220, 150),
     },
 }

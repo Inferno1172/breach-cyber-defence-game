@@ -12,6 +12,7 @@ from challenges import (
     CHALLENGES,
     RECOVERY_CHALLENGE,
     TERMINAL_TOPICS,
+    TERMINOLOGY_CHANCE,
     answer_matches,
     get_challenge,
     make_local_challenge,
@@ -68,6 +69,7 @@ breach_meter = 0
 game_started_at = None
 game_status = "lobby"
 game_result = None
+game_over_reason = None
 selected_difficulty = None
 vote_result_started_at = None
 vote_result_seconds = 3
@@ -195,14 +197,36 @@ def learning_profile(player, terminal_id):
             "wrong_streak": 0,
             "last_missed_concept": "",
             "last_mastered_concept": "",
+            "concepts": {},
         },
     )
 
 
-def record_learning_result(player, terminal_id, challenge, correct):
+def submitted_answer_label(challenge, answer):
+    normalized = str(answer).strip()
+    options = challenge.get("options", [])
+    if len(normalized) == 1 and normalized.casefold() in ("a", "b", "c", "d"):
+        index = ord(normalized.casefold()) - ord("a")
+        if 0 <= index < len(options):
+            return f"{normalized.upper()}. {options[index]}"
+    if normalized.isdigit():
+        index = int(normalized) - 1
+        if 0 <= index < len(options):
+            return f"{normalized}. {options[index]}"
+    return normalized or "(blank)"
+
+
+def record_learning_result(player, terminal_id, challenge, correct, answer=""):
     profile = learning_profile(player, terminal_id)
     profile["attempts"] += 1
     concept = challenge.get("concept") or challenge.get("category", "general")
+    concept_stats = profile.setdefault("concepts", {}).setdefault(
+        concept,
+        {"attempts": 0, "correct": 0},
+    )
+    concept_stats["attempts"] += 1
+    if correct:
+        concept_stats["correct"] += 1
     if correct:
         profile["correct_streak"] += 1
         profile["wrong_streak"] = 0
@@ -211,6 +235,71 @@ def record_learning_result(player, terminal_id, challenge, correct):
         profile["wrong_streak"] += 1
         profile["correct_streak"] = 0
         profile["last_missed_concept"] = concept
+        history = player.setdefault("answer_history", [])
+        history.append(
+            {
+                "question": str(challenge.get("question", ""))[:260],
+                "your_answer": submitted_answer_label(challenge, answer)[:120],
+                "correct_answer": str(challenge.get("answer", ""))[:120],
+                "topic": concept_display_name(concept),
+                "system": INFRASTRUCTURE_SYSTEMS.get(terminal_id, "Lab"),
+            }
+        )
+        del history[:-30]
+
+
+def concept_display_name(concept):
+    text = str(concept or "general").strip()
+    if text.startswith("terminology:"):
+        return f"Terminology: {text.split(':', 1)[1].upper()}"
+    cleaned = text.replace("_", " ").replace("-", " ").replace(":", " ")
+    return cleaned.title()
+
+
+def learning_insights_for(player, include_history=False):
+    concept_rows = []
+    total_attempts = 0
+    total_correct = 0
+    for terminal_id, profile in player.get("learning_profile", {}).items():
+        system_name = INFRASTRUCTURE_SYSTEMS.get(terminal_id, "Lab")
+        for concept, stats in profile.get("concepts", {}).items():
+            attempts = int(stats.get("attempts", 0))
+            correct = int(stats.get("correct", 0))
+            if attempts <= 0:
+                continue
+            total_attempts += attempts
+            total_correct += correct
+            concept_rows.append(
+                {
+                    "topic": concept_display_name(concept),
+                    "system": system_name,
+                    "attempts": attempts,
+                    "correct": correct,
+                    "accuracy": round((correct / attempts) * 100),
+                }
+            )
+
+    strengths = sorted(
+        [row for row in concept_rows if row["correct"] > 0],
+        key=lambda row: (-row["accuracy"], -row["correct"], -row["attempts"], row["topic"]),
+    )[:3]
+    weaknesses = sorted(
+        [row for row in concept_rows if row["correct"] < row["attempts"]],
+        key=lambda row: (row["accuracy"], -row["attempts"], row["topic"]),
+    )[:3]
+    insight = {
+        "player_id": player.get("id", ""),
+        "name": player.get("name", "Player"),
+        "specialty": player.get("specialty", ""),
+        "attempts": total_attempts,
+        "correct": total_correct,
+        "accuracy": round((total_correct / total_attempts) * 100) if total_attempts else 0,
+        "strengths": strengths,
+        "weaknesses": weaknesses,
+    }
+    if include_history:
+        insight["mistakes"] = list(player.get("answer_history", []))
+    return insight
 
 
 def openai_challenge_schema():
@@ -226,6 +315,7 @@ def openai_challenge_schema():
                 "items": {"type": "string"},
             },
             "correct_index": {"type": "integer"},
+            "answer": {"type": "string"},
             "explanation": {"type": "string"},
             "hint": {"type": "string"},
             "relevance": {"type": "string"},
@@ -237,6 +327,7 @@ def openai_challenge_schema():
             "question",
             "options",
             "correct_index",
+            "answer",
             "explanation",
             "hint",
             "relevance",
@@ -255,7 +346,7 @@ def extract_openai_text(response_data):
     return ""
 
 
-def openai_prompt(player, terminal_id, difficulty, profile):
+def openai_prompt(player, terminal_id, difficulty, profile, force_short_answer=False):
     system_name = INFRASTRUCTURE_SYSTEMS[terminal_id]
     topic = TERMINAL_TOPICS[terminal_id]
     specialty = player.get("specialty") or "Unassigned"
@@ -274,19 +365,31 @@ def openai_prompt(player, terminal_id, difficulty, profile):
         )
     else:
         adaptation = "Treat this as a fresh player and ask a clear beginner-friendly question."
+    if force_short_answer:
+        format_instruction = (
+            "This challenge MUST be a one-word cybersecurity terminology short-answer question. "
+            "Do not provide answer options. Set options to [], correct_index to -1, "
+            "and answer to the single correct word or acronym."
+        )
+    else:
+        format_instruction = (
+            "Usually return exactly four options with correct_index 0-3. "
+            "Sometimes make it a one-word cybersecurity terminology short-answer question: "
+            "set options to [], correct_index to -1, and answer to the single correct word or acronym."
+        )
     return (
-        f"Generate one fresh {difficulty} multiple-choice cybersecurity question for BREACH. "
+        f"Generate one fresh {difficulty} cybersecurity question for BREACH. "
         f"System: {system_name}. Domain: {topic['category']}. Player specialty: {specialty}. "
         f"Side: {side}. The question should be about {focus}. "
         "The hackathon challenge statement wants Python Basics, Reverse Engineering, Pwn / binary exploitation, "
         "or expandable cybersecurity domains, so keep the content practical and gameplay-friendly. "
         f"Attempts on this system: {profile['attempts']}. {adaptation} "
-        "Keep the question short enough for a Pygame popup. Use exactly four options. "
+        f"Keep the question short enough for a Pygame popup. {format_instruction} "
         "Do not repeat the exact examples len(['a','b','c']), nc example.com, or strcmp(input,'open')."
     )
 
 
-def call_openai_challenge(player, terminal_id, difficulty, profile):
+def call_openai_challenge(player, terminal_id, difficulty, profile, force_short_answer=False):
     if not OPENAI_API_KEY:
         return None
     payload = {
@@ -295,11 +398,12 @@ def call_openai_challenge(player, terminal_id, difficulty, profile):
             {
                 "role": "system",
                 "content": (
-                    "You generate concise cybersecurity training MCQs for a hackathon game. "
+                    "You generate concise cybersecurity training questions for a hackathon game. "
+                    "Questions may be four-option MCQs or one-word terminology short answers. "
                     "Return only data matching the supplied JSON schema."
                 ),
             },
-            {"role": "user", "content": openai_prompt(player, terminal_id, difficulty, profile)},
+            {"role": "user", "content": openai_prompt(player, terminal_id, difficulty, profile, force_short_answer)},
         ],
         "text": {
             "format": {
@@ -332,20 +436,30 @@ def call_openai_challenge(player, terminal_id, difficulty, profile):
         return None
 
 
-def normalize_generated_challenge(raw, fallback, terminal_id, difficulty):
+def normalize_generated_challenge(raw, fallback, terminal_id, difficulty, require_short_answer=False):
     if not isinstance(raw, dict):
         return fallback
     options = [str(option).strip() for option in raw.get("options", []) if str(option).strip()]
-    if len(options) != 4:
+    if len(options) not in (0, 4):
+        return fallback
+    if require_short_answer and options:
         return fallback
     try:
         correct_index = int(raw.get("correct_index", -1))
     except (TypeError, ValueError):
         return fallback
-    if correct_index not in range(4):
-        return fallback
-    correct_answer = options[correct_index]
-    answer_letter = chr(ord("a") + correct_index)
+    if options:
+        if correct_index not in range(4):
+            return fallback
+        correct_answer = options[correct_index]
+        answers = [correct_answer, chr(ord("a") + correct_index), str(correct_index + 1)]
+    else:
+        if correct_index != -1:
+            return fallback
+        correct_answer = str(raw.get("answer", "")).strip()
+        if not correct_answer or len(correct_answer.split()) != 1:
+            return fallback
+        answers = [correct_answer]
     challenge = {
         **fallback,
         "id": f"openai_{terminal_id}_{difficulty}_{random.randint(1000, 9999)}",
@@ -354,7 +468,7 @@ def normalize_generated_challenge(raw, fallback, terminal_id, difficulty):
         "question": str(raw.get("question") or fallback["question"])[:240],
         "prompt": str(raw.get("question") or fallback["question"])[:240],
         "options": options,
-        "answers": [correct_answer, answer_letter, str(correct_index + 1)],
+        "answers": answers,
         "answer": correct_answer,
         "explanation": str(raw.get("explanation") or fallback["explanation"])[:300],
         "hint": str(raw.get("hint") or fallback["hint"])[:160],
@@ -368,11 +482,25 @@ def normalize_generated_challenge(raw, fallback, terminal_id, difficulty):
 async def challenge_for_player(player, terminal_id, difficulty):
     profile = learning_profile(player, terminal_id)
     action = "attack" if player_attacks_system(player) else "repair"
-    fallback = make_local_challenge(terminal_id, difficulty, profile, action)
+    force_short_answer = profile["attempts"] % 3 == 2 or random.random() < TERMINOLOGY_CHANCE
+    fallback = make_local_challenge(
+        terminal_id,
+        difficulty,
+        profile,
+        action,
+        force_terminology=force_short_answer,
+    )
     raw = None
     if OPENAI_API_KEY:
-        raw = await asyncio.to_thread(call_openai_challenge, player, terminal_id, difficulty, profile)
-    challenge = normalize_generated_challenge(raw, fallback, terminal_id, difficulty)
+        raw = await asyncio.to_thread(
+            call_openai_challenge,
+            player,
+            terminal_id,
+            difficulty,
+            profile,
+            force_short_answer,
+        )
+    challenge = normalize_generated_challenge(raw, fallback, terminal_id, difficulty, force_short_answer)
     challenge["terminal_id"] = terminal_id
     return challenge
 
@@ -402,6 +530,26 @@ def average_system_health():
     if not tasks:
         return 0
     return sum(task["health"] for task in tasks.values()) / len(tasks)
+
+
+def system_score_summary():
+    if not tasks:
+        return {
+            "baseline_health": SYSTEM_START_HEALTH,
+            "average_health": 0,
+            "net_health": -SYSTEM_START_HEALTH,
+            "defender_score": 0,
+            "attacker_score": SYSTEM_START_HEALTH,
+        }
+    average_health = round(average_system_health(), 1)
+    net_health = round(average_health - SYSTEM_START_HEALTH, 1)
+    return {
+        "baseline_health": SYSTEM_START_HEALTH,
+        "average_health": average_health,
+        "net_health": net_health,
+        "defender_score": round(max(0, net_health), 1),
+        "attacker_score": round(max(0, -net_health), 1),
+    }
 
 
 def sync_breach_meter_to_systems():
@@ -617,6 +765,19 @@ def serialize_players(viewer_id):
     return serialized
 
 
+def serialize_learning_insights(viewer_id):
+    if game_status not in ("win", "loss"):
+        return {"self": None, "players": []}
+    player_summaries = [
+        learning_insights_for(player)
+        for player in sorted(active_players(), key=lambda item: item.get("name", ""))
+    ]
+    return {
+        "self": learning_insights_for(players.get(viewer_id, {}), include_history=True),
+        "players": player_summaries,
+    }
+
+
 def public_state(viewer_id):
     difficulty_votes = {difficulty: 0 for difficulty in DIFFICULTIES}
     for player in players.values():
@@ -635,6 +796,7 @@ def public_state(viewer_id):
         "status": game_status,
         "phase": phase,
         "result": game_result,
+        "game_over_reason": game_over_reason,
         "minimum_players": MIN_PLAYERS,
         "difficulties": DIFFICULTIES,
         "difficulty_votes": difficulty_votes,
@@ -643,6 +805,8 @@ def public_state(viewer_id):
         "vote_result_tied": vote_result_tied,
         "vote_result_tied_options": vote_result_tied_options,
         "global_progress": restored_progress,
+        "score": system_score_summary(),
+        "learning_insights": serialize_learning_insights(viewer_id),
         "meeting": serialize_meeting(),
         "recovery_task": serialize_recovery_task(),
         "bodies": bodies,
@@ -731,6 +895,7 @@ def assign_social_roles():
         player["attack_bonus"] = 0
         player["ability_cooldowns"] = {}
         player["learning_profile"] = {}
+        player["answer_history"] = []
         player["active_challenge"] = None
         player["activity"] = ""
     roles_assigned = True
@@ -758,6 +923,7 @@ def start_game_after_vote_results():
 
 def reset_state():
     global breach_meter, game_started_at, game_status, selected_difficulty, game_result
+    global game_over_reason
     global vote_result_started_at, vote_result_tied, vote_result_tied_options, tasks
     global roles_assigned, meeting, recovery_task, manual_disabled_until
     global ability_blackouts
@@ -765,6 +931,7 @@ def reset_state():
     game_started_at = None
     game_status = "lobby"
     game_result = None
+    game_over_reason = None
     selected_difficulty = None
     vote_result_started_at = None
     vote_result_tied = False
@@ -783,6 +950,9 @@ def reset_state():
         player["y"] = 600
         player["ready"] = False
         player["difficulty_vote"] = ""
+        player["role"] = ""
+        player["specialty"] = ""
+        player["color"] = (220, 220, 220)
         player["social_role"] = ""
         player["life_state"] = "lobby"
         player["alive"] = False
@@ -792,6 +962,7 @@ def reset_state():
         player["attack_bonus"] = 0
         player["ability_cooldowns"] = {}
         player["learning_profile"] = {}
+        player["answer_history"] = []
         player["active_challenge"] = None
 
 
@@ -898,20 +1069,31 @@ def player_can_vote(player):
     return player in living_voters()
 
 
-def set_game_over(status, result):
-    global game_status, game_result
+def set_game_over(status, result, reason="objective"):
+    global game_status, game_result, game_over_reason
     if game_status not in ("win", "loss"):
         game_status = status
         game_result = result
+        game_over_reason = reason
+
+
+def finish_match_by_timer():
+    score = system_score_summary()
+    if score["net_health"] >= 0:
+        set_game_over("win", "crewmate_win", "timer")
+    else:
+        set_game_over("loss", "impostor_win", "timer")
 
 
 def check_win_loss():
     if game_status not in ("playing", "meeting"):
         return
     if all_systems_restored():
-        set_game_over("win", "crewmate_win")
+        set_game_over("win", "crewmate_win", "objective")
     elif all_systems_offline():
-        set_game_over("loss", "impostor_win")
+        set_game_over("loss", "impostor_win", "objective")
+    elif current_timer() <= 0:
+        finish_match_by_timer()
 
 
 def spawn_recovery_task_if_needed():
@@ -1215,7 +1397,7 @@ async def handle_message(websocket, player_id, message):
         else:
             challenge = get_challenge(terminal_id, task["difficulty"])
         correct = answer_matches(challenge, answer)
-        record_learning_result(player, terminal_id, challenge, correct)
+        record_learning_result(player, terminal_id, challenge, correct, answer)
         player["active_challenge"] = None
         if correct:
             result_message = apply_system_success(player, task, challenge)
@@ -1405,6 +1587,7 @@ async def connection_handler(websocket):
         "attack_bonus": 0,
         "ability_cooldowns": {},
         "learning_profile": {},
+        "answer_history": [],
         "active_challenge": None,
         "activity": "",
     }
@@ -1443,6 +1626,7 @@ async def broadcast_loop():
             result = game_result
 
         if clients:
+            recipients = list(clients.values())
             await asyncio.gather(
                 *(
                     client.send(

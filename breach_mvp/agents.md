@@ -41,8 +41,8 @@ The server assigns one attacker when the round starts.
 Defenders press E at systems to solve challenges and restore health.
 Attackers press E at systems to solve challenges and earn Attack Points.
 Attackers press X to spend Attack Points on abilities.
-Defenders win when all systems reach 100 health.
-Attackers win when all systems reach 0 health.
+Rounds use a 200-second timer; at time 0, the server compares final lab health against the starting baseline.
+Defenders win if the lab net recovered or held; attackers win if it has net damage.
 The demo client intentionally exposes only the simple E and X action loop.
 Do not add extra combat or social-deduction actions to the demo surface.
 Pressure pads and the Core Server were removed as unused visual clutter.
@@ -93,7 +93,7 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
-Use modal overlays for task, lab guide, attacker abilities, and game-over panels.
+Role reveal starts on full black before fading in the assigned role.
 Avoid letting overlapping panels fight for the same input.
 
 ## Input Map
@@ -104,23 +104,23 @@ Number keys choose specialty, vote difficulty, answer MCQs, or choose ability ta
 E interacts with Data Center, Network Core, and Power Grid.
 The bottom-right Guide button opens the Lab Guide.
 X opens or closes the attacker ability menu for attackers.
-R resets after game over.
+R resets after game over and returns joined players to specialty selection.
 Escape closes the most local open panel first.
 K, V, H, and Tab are not part of the current demo action set.
 
 ## UI Design System
-The top HUD should show one Lab Health percentage, not duplicate integrity/restored metrics.
-Prioritize contrast, scanability, and state clarity.
+Top HUD uses grouped metrics plus a compact bottom objective/action strip.
+Use modern sans-serif UI fonts while preserving contrast and scanability.
 Use cards only for panels, modals, or repeated entities.
 Do not nest cards inside cards.
 Keep controls stable in size and position.
 Do not let dynamic labels cause layout jumps.
-Keep headings compact inside panels.
+Keep guide content compact and scanable for new players.
 Avoid marketing-page composition.
 Use color as state language first.
 Green means progress or active success.
 Yellow means warning, available action, or unresolved status.
-Red means danger, attack pressure, error, or outage.
+Wrong answers should trigger a brief red flash and shake effect.
 Orange marks attacker abilities and warning states.
 Do not rely on color alone when text can clarify state.
 
@@ -131,7 +131,7 @@ Current client sprite loading uses `idle`, `run`, and `fix` folders.
 Sprites scale to `SPRITE_HEIGHT`.
 Terminal sprites live in `assets/sprites/terminal`.
 Normal systems use Data Center, Network Core, and Power Grid sprites.
-Terminal sprites scale to `TERMINAL_SPRITE_HEIGHT`.
+Terminal sprites and ambient lab props should stay subtle behind gameplay.
 Sprite terminals need readable title/status text and dark-map contrast.
 `update_player_visuals()` smooths server positions locally.
 `draw_player()` selects fix, run, or idle from visual state.
@@ -162,7 +162,7 @@ Each normal terminal has easy, medium, and hard challenge variants.
 Challenge records include title, category, prompt, options, answers, explanation, hint, and relevance.
 `get_challenge()` normalizes challenge shape for server use.
 `answer_matches()` is the comparison path for answers.
-MCQ numeric keys map to answer letters in the client.
+MCQ numeric keys map to answer letters; empty options mean typed short answers.
 Role bonus text depends on player specialty matching challenge role.
 Wrong living-player answers trigger a side-specific cooldown.
 Repair and attack cooldowns are separate so one side does not lock out the other.
@@ -171,13 +171,13 @@ Attacker success awards Attack Points and may bank bonus malware damage.
 Every result should show the correct answer, explanation, and real-world relevance.
 The in-game Lab Guide is static demo guidance, not a generated challenge handbook.
 Normal repair success is tuned for demo pacing, currently 10 health before specialty bonuses.
-Questions should vary per task open.
+The server deliberately forces some one-word terminology prompts with no answer options.
 If `OPENAI_API_KEY` exists, the server may generate adaptive questions through the OpenAI Responses API.
 The server loads `breach_mvp/.env` before reading `OPENAI_API_KEY` and `OPENAI_MODEL`.
 Keep real keys out of git; `.env` should stay ignored.
 If no API key exists or generation fails, the server falls back to local randomized questions.
 Learning/adaptation state is lightweight server prompt context, not model training.
-Learning/adaptation state belongs per player and resets each new game.
+Learning/adaptation state powers scrollable game-over insights and resets each new game.
 OpenAI prompts must include the player side, target system, and domain focus.
 When adding a challenge, update metadata rather than hard-coding UI copy.
 
@@ -187,7 +187,7 @@ Difficulty voting happens after all lobby players are ready.
 Tied votes are resolved randomly by the server.
 Standard tasks start at selected difficulty.
 Each infrastructure system starts with server-owned health.
-System health drives `global_progress`.
+System health drives `global_progress` and the timed score summary.
 Do not use flag collection, Core Server, or core unlock as the current demo win condition.
 Keep public state limited to intended shared information.
 

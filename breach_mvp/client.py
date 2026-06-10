@@ -1,7 +1,9 @@
 import asyncio
 import json
+import math
 from pathlib import Path
 import queue
+import random
 import sys
 import threading
 import time
@@ -34,7 +36,12 @@ YELLOW = (245, 205, 80)
 ORANGE = (255, 165, 80)
 CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
-TERMINAL_SPRITE_HEIGHT = 118
+TERMINAL_SPRITE_HEIGHT = 136
+ROLE_REVEAL_SECONDS = 3.2
+ROLE_REVEAL_BLACK_SECONDS = 1.0
+ROLE_REVEAL_FADE_SECONDS = 0.45
+WRONG_ANSWER_EFFECT_SECONDS = 0.55
+WRONG_ANSWER_SHAKE_PIXELS = 10
 IDLE_ANIMATION_FPS = 7
 RUN_ANIMATION_FPS = 12
 FIX_ANIMATION_FPS = 10
@@ -46,6 +53,14 @@ TERMINAL_SPRITE_FILES = {
     "terminal_crypto": "network_core_sprite.png",
     "terminal_network": "power_grid_sprite.png",
 }
+LAB_AMBIENT_PROPS = (
+    {"kind": "monitor", "x": 92, "y": 430, "color": (70, 150, 255), "phase": 0.0},
+    {"kind": "scanner", "x": 330, "y": 575, "color": (245, 205, 80), "phase": 1.4},
+    {"kind": "monitor", "x": 680, "y": 585, "color": (70, 220, 150), "phase": 3.1},
+    {"kind": "scanner", "x": 905, "y": 430, "color": (255, 165, 80), "phase": 4.0},
+)
+TITLE_FONT_CANDIDATES = ("bahnschrift", "segoeuisemibold", "segoeui", "arial")
+UI_FONT_CANDIDATES = ("bahnschrift", "segoeui", "arial", "calibri")
 GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
 ATTACKER_ABILITY_ROWS = (
     ("BLACKOUT", 1, "Darken nearest defender screen"),
@@ -149,6 +164,36 @@ def draw_text(surface, font, text, color, x, y, center=False):
     else:
         rect.topleft = (x, y)
     surface.blit(rendered, rect)
+
+
+def compact_number(value):
+    try:
+        return f"{float(value):g}"
+    except (TypeError, ValueError):
+        return str(value)
+
+
+def format_insight_topic(row):
+    topic = row.get("topic", "Topic")
+    correct = row.get("correct", 0)
+    attempts = row.get("attempts", 0)
+    accuracy = row.get("accuracy", 0)
+    return f"{topic} {correct}/{attempts} ({accuracy}%)"
+
+
+def format_insight_list(rows, fallback):
+    if not rows:
+        return fallback
+    return ", ".join(format_insight_topic(row) for row in rows[:2])
+
+
+def make_font(candidates, size, bold=False):
+    available_fonts = set(pygame.font.get_fonts())
+    for name in candidates:
+        normalized = name.lower().replace(" ", "")
+        if normalized in available_fonts:
+            return pygame.font.SysFont(normalized, size, bold=bold)
+    return pygame.font.SysFont("arial", size, bold=bold)
 
 
 def draw_typing_indicator(surface, font, text, x, y, color, now):
@@ -306,11 +351,160 @@ def draw_terminal_text(surface, font, lines, status_color, x, y):
         surface.blit(rendered, rect)
 
 
+def draw_hud_metric(surface, font, small_font, label, value, color, x):
+    draw_text(surface, small_font, label, MUTED, x, 14)
+    draw_text(surface, font, value, color, x, 39)
+
+
+def draw_system_pad(surface, terminal, color, is_close):
+    pad_rect = pygame.Rect(0, 0, 190, 62)
+    pad_rect.center = (terminal["x"], terminal["y"] + 82)
+    pad = pygame.Surface(pad_rect.size, pygame.SRCALPHA)
+    pygame.draw.ellipse(pad, (*color, 14), pad.get_rect())
+    pygame.draw.ellipse(pad, (*color, 64 if is_close else 28), pad.get_rect(), 2)
+    pygame.draw.line(
+        pad,
+        (*color, 34),
+        (38, pad_rect.height // 2),
+        (pad_rect.width - 38, pad_rect.height // 2),
+        1,
+    )
+    surface.blit(pad, pad_rect)
+
+
+def draw_ambient_lab_props(surface, small_font, now):
+    for prop in LAB_AMBIENT_PROPS:
+        bob = math.sin(now * 0.75 + prop["phase"]) * 5
+        x = int(prop["x"])
+        y = int(prop["y"] + bob)
+        color = prop["color"]
+        kind = prop["kind"]
+
+        glow_rect = pygame.Rect(0, 0, 86, 54)
+        glow_rect.center = (x, y)
+        glow = pygame.Surface(glow_rect.size, pygame.SRCALPHA)
+        pygame.draw.ellipse(glow, (*color, 20), glow.get_rect())
+        surface.blit(glow, glow_rect)
+
+        if kind == "monitor":
+            base = pygame.Rect(0, 0, 52, 30)
+            base.center = (x, y)
+            pygame.draw.rect(surface, (10, 16, 26), base, border_radius=4)
+            pygame.draw.rect(surface, (*color, 120), base, 2, border_radius=4)
+            line_y = base.y + 10
+            pygame.draw.line(surface, color, (base.x + 9, line_y), (base.x + 22, line_y), 1)
+            pygame.draw.line(surface, color, (base.x + 27, line_y + 7), (base.right - 8, line_y + 7), 1)
+            pygame.draw.line(surface, (4, 8, 14), (x - 18, base.bottom + 7), (x + 18, base.bottom + 7), 3)
+        elif kind == "scanner":
+            pygame.draw.circle(surface, (10, 16, 26), (x, y), 18)
+            pygame.draw.circle(surface, (*color, 130), (x, y), 18, 2)
+            sweep_angle = now * 0.55 + prop["phase"]
+            end = (x + int(math.cos(sweep_angle) * 24), y + int(math.sin(sweep_angle) * 24))
+            pygame.draw.line(surface, color, (x, y), end, 2)
+            pygame.draw.circle(surface, color, (x, y), 4)
+
+
+def draw_action_strip(surface, small_font, me):
+    strip = pygame.Rect(24, WINDOW_HEIGHT - 58, 560, 34)
+    pygame.draw.rect(surface, (13, 20, 32), strip, border_radius=5)
+    pygame.draw.rect(surface, (42, 56, 78), strip, 1, 5)
+    is_attacker = me.get("social_role") == "impostor"
+    goal = "Goal: destroy the most before time ends" if is_attacker else "Goal: recover the most before time ends"
+    action = "E challenge  |  X abilities" if is_attacker else "E challenge near a highlighted system"
+    draw_text(surface, small_font, goal, TEXT, strip.x + 14, strip.y + 8)
+    draw_text(surface, small_font, action, ORANGE if is_attacker else YELLOW, strip.x + 285, strip.y + 8)
+
+
+def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
+    elapsed = max(0.0, now - reveal["started_at"])
+    role = reveal["role"]
+    specialty = reveal.get("specialty") or "Specialist"
+    is_attacker = role == "impostor"
+    role_label = "ATTACKER" if is_attacker else "DEFENDER"
+    accent = ORANGE if is_attacker else GREEN
+    mission = (
+        "Disrupt systems and cause the most damage before time expires."
+        if is_attacker
+        else "Repair systems and recover the most infrastructure before time expires."
+    )
+    tip = "Press X for abilities after earning points." if is_attacker else "Press E near highlighted systems to repair."
+    if elapsed < ROLE_REVEAL_BLACK_SECONDS:
+        black_alpha = 255
+    else:
+        fade_elapsed = elapsed - ROLE_REVEAL_BLACK_SECONDS
+        black_alpha = max(
+            185,
+            255 - int(70 * min(1.0, fade_elapsed / ROLE_REVEAL_FADE_SECONDS)),
+        )
+    card_progress = max(
+        0.0,
+        min(1.0, (elapsed - ROLE_REVEAL_BLACK_SECONDS) / ROLE_REVEAL_FADE_SECONDS),
+    )
+
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((2, 5, 12, black_alpha))
+    surface.blit(overlay, (0, 0))
+    if card_progress <= 0:
+        return
+
+    card_alpha = int(255 * card_progress)
+    card = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    box = pygame.Rect(150, 135, 700, 380)
+    pygame.draw.rect(card, (16, 24, 38, int(245 * card_progress)), box, border_radius=8)
+    pygame.draw.rect(card, (*accent, card_alpha), box, 3, 8)
+    pygame.draw.line(
+        card,
+        (42, 56, 78, card_alpha),
+        (box.x + 45, box.y + 96),
+        (box.right - 45, box.y + 96),
+        1,
+    )
+
+    muted_color = (*MUTED, card_alpha)
+    text_color = (*TEXT, card_alpha)
+    accent_color = (*accent, card_alpha)
+    yellow_color = (*YELLOW, card_alpha)
+    draw_text(card, small_font, "ROLE ASSIGNED", muted_color, WINDOW_WIDTH // 2, box.y + 42, center=True)
+    draw_text(card, title_font, role_label, accent_color, WINDOW_WIDTH // 2, box.y + 105, center=True)
+    draw_text(card, font, specialty, text_color, WINDOW_WIDTH // 2, box.y + 165, center=True)
+    draw_text(card, small_font, specialty_terminal_label(specialty), muted_color, WINDOW_WIDTH // 2, box.y + 196, center=True)
+
+    draw_text(card, font, "Mission", yellow_color, box.x + 80, box.y + 250)
+    for index, line in enumerate(wrapped_lines(small_font, mission, 520)):
+        draw_text(card, small_font, line, text_color, box.x + 100, box.y + 286 + index * 22)
+    draw_text(card, small_font, tip, accent_color, box.x + 100, box.y + 344)
+    draw_text(card, small_font, "Enter / Space / Esc to skip", muted_color, WINDOW_WIDTH // 2, box.bottom - 30, center=True)
+    surface.blit(card, (0, 0))
+
+
+def draw_wrong_answer_flash(surface, effect, now):
+    elapsed = now - effect["started_at"]
+    if elapsed >= WRONG_ANSWER_EFFECT_SECONDS:
+        return
+    progress = max(0.0, min(1.0, elapsed / WRONG_ANSWER_EFFECT_SECONDS))
+    alpha = int(150 * (1.0 - progress))
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((255, 24, 48, alpha))
+    surface.blit(overlay, (0, 0))
+
+
+def shake_offset(effect, now):
+    if not effect:
+        return (0, 0)
+    elapsed = now - effect["started_at"]
+    if elapsed >= WRONG_ANSWER_EFFECT_SECONDS:
+        return (0, 0)
+    strength = int(WRONG_ANSWER_SHAKE_PIXELS * (1.0 - elapsed / WRONG_ANSWER_EFFECT_SECONDS))
+    if strength <= 0:
+        return (0, 0)
+    return (random.randint(-strength, strength), random.randint(-strength, strength))
+
+
 def draw_interact_highlight(surface, rect, font):
     highlight_rect = rect.inflate(18, 18)
-    pygame.draw.rect(surface, YELLOW, highlight_rect, 4, 8)
+    pygame.draw.rect(surface, YELLOW, highlight_rect, 3, 8)
     badge_rect = pygame.Rect(0, 0, 26, 22)
-    badge_rect.center = (highlight_rect.right - 8, highlight_rect.top + 4)
+    badge_rect.center = (highlight_rect.right - 8, highlight_rect.top + 14)
     pygame.draw.rect(surface, PANEL, badge_rect, border_radius=4)
     pygame.draw.rect(surface, YELLOW, badge_rect, 2, 4)
     draw_text(surface, font, "E", YELLOW, badge_rect.centerx, badge_rect.centery, center=True)
@@ -327,12 +521,12 @@ def draw_terminal_sprite(
     health=None,
 ):
     sprite_rect = sprite.get_rect(midbottom=(terminal["x"], terminal["y"] + 70))
-    glow_rect = sprite_rect.inflate(30, 24)
+    glow_rect = sprite_rect.inflate(44, 34)
     glow = pygame.Surface(glow_rect.size, pygame.SRCALPHA)
-    pygame.draw.ellipse(glow, (*status_color, 44), glow.get_rect())
+    pygame.draw.ellipse(glow, (*status_color, 38), glow.get_rect())
     surface.blit(glow, glow_rect)
 
-    shadow_rect = pygame.Rect(0, 0, sprite_rect.width + 38, 20)
+    shadow_rect = pygame.Rect(0, 0, sprite_rect.width + 54, 22)
     shadow_rect.center = (sprite_rect.centerx, sprite_rect.bottom - 5)
     pygame.draw.ellipse(surface, (2, 6, 12), shadow_rect)
     surface.blit(sprite, sprite_rect)
@@ -346,8 +540,8 @@ def draw_terminal_sprite(
         sprite_rect.top - 38,
     )
     if health is not None:
-        bar_rect = pygame.Rect(0, 0, sprite_rect.width + 18, 7)
-        bar_rect.center = (sprite_rect.centerx, sprite_rect.bottom + 8)
+        bar_rect = pygame.Rect(0, 0, sprite_rect.width + 28, 8)
+        bar_rect.center = (sprite_rect.centerx, sprite_rect.bottom + 10)
         fill_rect = bar_rect.copy()
         fill_rect.width = int(bar_rect.width * max(0, min(100, health)) / 100)
         pygame.draw.rect(surface, (8, 12, 20), bar_rect, border_radius=3)
@@ -440,14 +634,16 @@ def main():
     network.start()
 
     pygame.init()
-    screen = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
+    pygame.key.set_repeat(250, 45)
+    display = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
     pygame.display.set_caption("BREACH Multiplayer MVP")
+    screen = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
     sprites = load_player_sprites()
     terminal_sprites = load_terminal_sprites()
     clock = pygame.time.Clock()
-    title_font = pygame.font.SysFont("consolas", 36, bold=True)
-    font = pygame.font.SysFont("consolas", 20)
-    small_font = pygame.font.SysFont("consolas", 15)
+    title_font = make_font(TITLE_FONT_CANDIDATES, 36, bold=True)
+    font = make_font(UI_FONT_CANDIDATES, 20)
+    small_font = make_font(UI_FONT_CANDIDATES, 15)
     screen_name = "name"
     name = "Player"
     connected = False
@@ -456,7 +652,7 @@ def main():
     state = {
         "players": {},
         "tasks": {terminal_id: False for terminal_id in TERMINALS},
-        "timer": 300,
+        "timer": 200,
         "breach_meter": 0,
         "status": "lobby",
         "minimum_players": 2,
@@ -468,7 +664,16 @@ def main():
         "vote_result_tied_options": [],
         "phase": "lobby",
         "result": None,
+        "game_over_reason": "",
         "global_progress": 0,
+        "score": {
+            "baseline_health": 50,
+            "average_health": 50,
+            "net_health": 0,
+            "defender_score": 0,
+            "attacker_score": 0,
+        },
+        "learning_insights": {"self": None, "players": []},
         "recovery_task": {"active": False, "holder": None},
         "bodies": {},
         "manual_disabled_remaining": 0,
@@ -481,6 +686,17 @@ def main():
     guide_open = False
     sabotage_menu_open = False
     ability_target_mode = ""
+    role_reveal = None
+    role_reveal_seen = False
+    wrong_answer_effect = None
+    insights_scroll = 0
+    insights_scroll_max = 0
+    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
+    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
+    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
+    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
+    insights_scroll_dragging = False
+    insights_scroll_drag_offset = 0
     notice = f"Connecting to {uri}..."
     notice_color = MUTED
     notice_until = 0
@@ -493,10 +709,66 @@ def main():
         now = time.monotonic()
         dt = min(0.05, now - last_frame_time)
         last_frame_time = now
+        if state.get("status") in ("win", "loss") and insights_scroll_max > 0:
+            held_keys = pygame.key.get_pressed()
+            held_direction = 0
+            if held_keys[pygame.K_DOWN] or held_keys[pygame.K_s] or held_keys[pygame.K_j] or held_keys[pygame.K_SPACE]:
+                held_direction += 1
+            if held_keys[pygame.K_UP] or held_keys[pygame.K_w] or held_keys[pygame.K_k]:
+                held_direction -= 1
+            if held_direction:
+                insights_scroll = max(
+                    0,
+                    min(insights_scroll_max, insights_scroll + int(480 * dt * held_direction)),
+                )
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
+            elif role_reveal and now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS:
+                if event.type == pygame.KEYDOWN and event.key in (
+                    pygame.K_RETURN,
+                    pygame.K_SPACE,
+                    pygame.K_ESCAPE,
+                ):
+                    role_reveal["started_at"] = now - ROLE_REVEAL_SECONDS
+            elif event.type == pygame.MOUSEWHEEL and state.get("status") in ("win", "loss"):
+                insights_scroll = max(0, min(insights_scroll_max, insights_scroll - event.y * 160))
+            elif event.type == pygame.MOUSEBUTTONDOWN and state.get("status") in ("win", "loss") and event.button in (4, 5):
+                direction = -1 if event.button == 4 else 1
+                insights_scroll = max(0, min(insights_scroll_max, insights_scroll + direction * 160))
+            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
+                insights_scroll_dragging = False
+            elif event.type == pygame.MOUSEMOTION and insights_scroll_dragging:
+                track_range = insights_scroll_track_rect.height - insights_scroll_thumb_rect.height
+                if track_range > 0 and insights_scroll_max > 0:
+                    thumb_y = event.pos[1] - insights_scroll_drag_offset
+                    thumb_y = max(
+                        insights_scroll_track_rect.y,
+                        min(insights_scroll_track_rect.bottom - insights_scroll_thumb_rect.height, thumb_y),
+                    )
+                    ratio = (thumb_y - insights_scroll_track_rect.y) / track_range
+                    insights_scroll = int(ratio * insights_scroll_max)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
+                if state.get("status") in ("win", "loss"):
+                    if insights_scroll_up_rect.collidepoint(event.pos):
+                        insights_scroll = 0
+                        continue
+                    if insights_scroll_down_rect.collidepoint(event.pos):
+                        insights_scroll = min(insights_scroll_max, insights_scroll + 260)
+                        continue
+                    if insights_scroll_track_rect.collidepoint(event.pos) and insights_scroll_max > 0:
+                        if insights_scroll_thumb_rect.collidepoint(event.pos):
+                            insights_scroll_dragging = True
+                            insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
+                        elif event.pos[1] < insights_scroll_thumb_rect.y:
+                            insights_scroll = max(0, insights_scroll - 180)
+                        else:
+                            insights_scroll = min(insights_scroll_max, insights_scroll + 180)
+                        continue
+                    if insights_scroll_thumb_rect.collidepoint(event.pos):
+                        insights_scroll_dragging = True
+                        insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
+                        continue
                 if pending_task:
                     continue
                 if GUIDE_BUTTON_RECT.collidepoint(event.pos):
@@ -523,10 +795,38 @@ def main():
                         running = False
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
+                    selected_role = ""
+                    insights_scroll = 0
+                    insights_scroll_dragging = False
                     set_player_fixing(player_visuals, player_id, False, now)
                     popup = None
                     result_popup = None
                     pending_task = None
+                elif state["status"] in ("win", "loss") and event.key in (
+                    pygame.K_UP,
+                    pygame.K_DOWN,
+                    pygame.K_PAGEUP,
+                    pygame.K_PAGEDOWN,
+                    pygame.K_HOME,
+                    pygame.K_END,
+                    pygame.K_w,
+                    pygame.K_s,
+                    pygame.K_k,
+                    pygame.K_j,
+                    pygame.K_SPACE,
+                ):
+                    if event.key in (pygame.K_UP, pygame.K_w, pygame.K_k):
+                        insights_scroll = max(0, insights_scroll - 70)
+                    elif event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_j):
+                        insights_scroll = min(insights_scroll_max, insights_scroll + 70)
+                    elif event.key == pygame.K_PAGEUP:
+                        insights_scroll = max(0, insights_scroll - 190)
+                    elif event.key in (pygame.K_PAGEDOWN, pygame.K_SPACE):
+                        insights_scroll = min(insights_scroll_max, insights_scroll + 190)
+                    elif event.key == pygame.K_HOME:
+                        insights_scroll = 0
+                    elif event.key == pygame.K_END:
+                        insights_scroll = insights_scroll_max
                 elif result_popup:
                     if event.key in (pygame.K_RETURN, pygame.K_ESCAPE):
                         result_popup = None
@@ -674,6 +974,7 @@ def main():
                 connected = message["connected"]
                 if not connected:
                     pending_task = None
+                    wrong_answer_effect = None
                     set_player_fixing(player_visuals, player_id, False, now)
                 notice = (
                     f"Connected to {uri}"
@@ -687,11 +988,31 @@ def main():
             elif message_type == "state_update":
                 state = message["state"]
                 phase = state.get("phase", state["status"])
+                me = state["players"].get(player_id, {})
+                server_specialty = me.get("specialty", "")
+                if server_specialty != selected_role:
+                    selected_role = server_specialty
                 if phase != "playing" and pending_task:
                     pending_task = None
                     set_player_fixing(player_visuals, player_id, False, now)
                 if phase == "playing":
                     screen_name = "game"
+                    assigned_role = me.get("social_role", "")
+                    if (
+                        not role_reveal_seen
+                        and assigned_role in ("crewmate", "impostor")
+                    ):
+                        role_reveal = {
+                            "started_at": now,
+                            "role": assigned_role,
+                            "specialty": me.get("specialty", ""),
+                        }
+                        role_reveal_seen = True
+                        guide_open = False
+                        sabotage_menu_open = False
+                        ability_target_mode = ""
+                        pending_task = None
+                        set_player_fixing(player_visuals, player_id, False, now)
                 elif phase == "vote_results":
                     screen_name = "vote_results"
                 elif phase == "voting":
@@ -700,8 +1021,13 @@ def main():
                     "game",
                     "vote",
                     "vote_results",
+                    "lobby",
                 ):
-                    screen_name = "lobby"
+                    screen_name = "role" if me.get("joined") and not server_specialty else "lobby"
+                if phase != "playing":
+                    role_reveal = None
+                    role_reveal_seen = False
+                    wrong_answer_effect = None
             elif message_type == "task_opened":
                 pending_task = None
                 popup = message
@@ -711,6 +1037,8 @@ def main():
                 notice = message["message"]
                 notice_color = GREEN if message["correct"] else RED
                 notice_until = now + 3
+                if not message.get("correct"):
+                    wrong_answer_effect = {"started_at": now}
                 set_player_fixing(player_visuals, player_id, False, now)
                 result_popup = message
                 popup = None
@@ -734,12 +1062,23 @@ def main():
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
+                insights_scroll = 0
                 set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
                 result_popup = None
                 pending_task = None
+                role_reveal = None
+                wrong_answer_effect = None
+                insights_scroll_dragging = False
 
-        if screen_name == "game" and not popup and not pending_task and state.get("phase") == "playing":
+        reveal_active = bool(role_reveal and now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS)
+        if (
+            screen_name == "game"
+            and not popup
+            and not pending_task
+            and not reveal_active
+            and state.get("phase") == "playing"
+        ):
             keys = pygame.key.get_pressed()
             dx = (keys[pygame.K_d] or keys[pygame.K_RIGHT]) - (
                 keys[pygame.K_a] or keys[pygame.K_LEFT]
@@ -1018,39 +1357,46 @@ def main():
             me = state["players"].get(player_id, {})
             specialty = me.get("specialty") or selected_role
             role_text = display_social_role(me.get("social_role", ""))
-            draw_text(screen, font, f"{role_text}", TEXT, 24, 13)
+            draw_text(screen, small_font, "ROLE", MUTED, 24, 14)
+            draw_text(screen, font, f"{role_text}", TEXT, 24, 39)
             draw_text(
                 screen,
                 small_font,
                 f"{specialty_terminal_label(specialty)} | {specialty}",
                 MUTED,
                 24,
-                48,
+                62,
             )
+            pygame.draw.line(screen, (42, 56, 78), (315, 16), (315, 66), 1)
             lab_health = max(0, min(100, int(state.get("global_progress", 0) * 100)))
             health_color = GREEN if lab_health >= 75 else YELLOW if lab_health >= 30 else RED
             difficulty = state.get("selected_difficulty") or "?"
             hud_items = (
-                ("LAB HEALTH", f"{lab_health}%", health_color, 260),
-                ("TIME", f"{state['timer']:03d}", TEXT, 420),
-                ("DIFFICULTY", difficulty.upper(), TEXT, 535),
+                ("LAB HEALTH", f"{lab_health}%", health_color, 350),
+                ("TIME", f"{state['timer']:03d}", TEXT, 500),
+                ("DIFFICULTY", difficulty.upper(), TEXT, 625),
             )
             for label, value, color, x in hud_items:
-                draw_text(screen, small_font, label, MUTED, x, 13)
-                draw_text(screen, font, value, color, x, 36)
+                draw_hud_metric(screen, font, small_font, label, value, color, x)
+            pygame.draw.line(screen, (42, 56, 78), (765, 16), (765, 66), 1)
             if me.get("social_role") == "impostor" and me.get("life_state") == "alive":
                 attack_points = me.get("attack_points", 0)
                 attack_bonus = me.get("attack_bonus", 0)
-                attack_line = f"AP {attack_points}   X abilities"
+                draw_hud_metric(screen, font, small_font, "ATTACK POINTS", str(attack_points), ORANGE, 795)
+                tools_note = "X abilities"
                 if attack_bonus > 0:
-                    attack_line += f"   Bonus +{attack_bonus}"
-                draw_text(screen, small_font, "ATTACKER TOOLS", MUTED, 720, 13)
-                draw_text(screen, small_font, attack_line, ORANGE, 720, 48)
+                    tools_note += f" | Bonus +{attack_bonus} dmg"
+                draw_text(screen, small_font, tools_note, ORANGE, 795, 62)
+            else:
+                draw_hud_metric(screen, font, small_font, "DEFENDER GOAL", "recover", GREEN, 795)
+                draw_text(screen, small_font, "most by time", MUTED, 795, 62)
 
             for x in range(0, WINDOW_WIDTH, 50):
                 pygame.draw.line(screen, (20, 28, 42), (x, 82), (x, WINDOW_HEIGHT))
             for y in range(82, WINDOW_HEIGHT, 50):
                 pygame.draw.line(screen, (20, 28, 42), (0, y), (WINDOW_WIDTH, y))
+
+            draw_ambient_lab_props(screen, small_font, now)
 
             player = state["players"].get(player_id)
             close_terminal = nearest_terminal(player, state)
@@ -1076,6 +1422,7 @@ def main():
                     terminal_status = f"{task.get('difficulty', difficulty).upper()} repair"
 
                 health = task.get("health") if isinstance(task, dict) else None
+                draw_system_pad(screen, terminal, color, terminal_id == close_terminal)
                 sprite = terminal_sprites.get(terminal_id)
                 if sprite:
                     draw_terminal_sprite(
@@ -1110,6 +1457,8 @@ def main():
                         other_id == player_id,
                         now,
                     )
+
+            draw_action_strip(screen, small_font, me)
 
             if sabotage_menu_open:
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -1241,16 +1590,17 @@ def main():
                         195,
                         y + 15,
                     )
-                input_label = "Answer"
+                input_label = "Answer" if options else "One-word answer"
                 pygame.draw.rect(screen, BG, (195, 440, 610, 48), border_radius=4)
                 pygame.draw.rect(screen, (80, 120, 175), (195, 440, 610, 48), 2, 4)
                 draw_text(screen, small_font, f"{input_label}:", MUTED, 205, 421)
                 draw_text(screen, font, answer, TEXT, 210, 452)
                 draw_typing_indicator(screen, font, answer, 210, 452, TEXT, now)
+                help_text = "1-4: choose MCQ   Enter: submit   Esc: close" if options else "Type the term   Enter: submit   Esc: close"
                 draw_text(
                     screen,
                     small_font,
-                    "1-4: choose MCQ   Enter: submit   Esc: close",
+                    help_text,
                     MUTED,
                     195,
                     505,
@@ -1370,31 +1720,180 @@ def main():
                 overlay.fill((4, 7, 12, 220))
                 screen.blit(overlay, (0, 0))
                 won = state["status"] == "win"
+                score = state.get("score", {})
+                average_health = score.get("average_health", 0)
+                baseline_health = score.get("baseline_health", 50)
+                defender_score = score.get("defender_score", 0)
+                attacker_score = score.get("attacker_score", 0)
+                average_text = compact_number(average_health)
+                baseline_text = compact_number(baseline_health)
+                defender_text = compact_number(defender_score)
+                attacker_text = compact_number(attacker_score)
+                ended_by_timer = state.get("game_over_reason") == "timer"
+                if ended_by_timer and won:
+                    title = "DEFENDERS HELD THE LAB"
+                    detail = f"Final lab health {average_text}% vs starting {baseline_text}%"
+                    score_line = f"Net recovered: +{defender_text}%"
+                elif ended_by_timer:
+                    title = "ATTACKERS DID MORE DAMAGE"
+                    detail = f"Final lab health {average_text}% vs starting {baseline_text}%"
+                    score_line = f"Net destroyed: +{attacker_text}%"
+                else:
+                    title = "DEFENDERS RESTORED THE LAB" if won else "ATTACKERS CRASHED THE LAB"
+                    detail = "Systems restored to 100%" if won else "Systems reduced to 0%"
+                    score_line = f"Final lab health: {average_text}%"
                 draw_text(
                     screen,
                     title_font,
-                    "DEFENDERS RESTORED THE LAB" if won else "ATTACKERS CRASHED THE LAB",
+                    title,
                     GREEN if won else RED,
                     WINDOW_WIDTH // 2,
-                    285,
+                    130,
                     center=True,
                 )
                 draw_text(
                     screen,
                     font,
-                    "Systems restored to 100%" if won else "Systems reduced to 0%",
+                    detail,
                     TEXT,
                     WINDOW_WIDTH // 2,
-                    350,
+                    185,
                     center=True,
                 )
+                draw_text(
+                    screen,
+                    small_font,
+                    score_line,
+                    YELLOW,
+                    WINDOW_WIDTH // 2,
+                    215,
+                    center=True,
+                )
+                insights = state.get("learning_insights", {})
+                own_insight = insights.get("self") or {}
+                player_insights = insights.get("players", [])
+                panel = pygame.Rect(55, 245, 890, 405)
+                pygame.draw.rect(screen, PANEL, panel, border_radius=8)
+                pygame.draw.rect(screen, (80, 120, 175), panel, 2, 8)
+                draw_text(screen, font, "Player Insights", YELLOW, panel.x + 24, panel.y + 16)
+                draw_text(screen, small_font, "Mouse wheel, hold Down/S/Space, or click MORE", MUTED, panel.right - 410, panel.y + 20)
+                mistakes = own_insight.get("mistakes", [])
+                scroll_rect = pygame.Rect(panel.x + 24, panel.y + 50, panel.width - 48, panel.height - 90)
+                report_lines = []
+                insight_line_height = small_font.get_linesize() + 5
+
+                def add_report_line(text, color=TEXT, indent=0, gap=0):
+                    if text:
+                        width = scroll_rect.width - 34 - indent
+                        for line in wrapped_lines(small_font, text, width):
+                            report_lines.append((line, color, indent, insight_line_height))
+                    if gap:
+                        report_lines.append(("", color, indent, gap))
+
+                add_report_line("Summary Statistics", YELLOW, gap=8)
+                if own_insight.get("attempts", 0):
+                    accuracy = own_insight.get("accuracy", 0)
+                    add_report_line(
+                        f"You: {own_insight.get('correct', 0)}/{own_insight.get('attempts', 0)} correct ({accuracy}%)"
+                    )
+                    add_report_line(
+                        "Strong: "
+                        + format_insight_list(
+                            own_insight.get("strengths", [])[:1],
+                            "not enough correct answers yet",
+                        ),
+                        GREEN,
+                    )
+                    add_report_line(
+                        "Review: "
+                        + format_insight_list(
+                            own_insight.get("weaknesses", [])[:1],
+                            "no weak topic found",
+                        ),
+                        ORANGE,
+                        gap=10,
+                    )
+                else:
+                    add_report_line("No challenge attempts recorded this round.", MUTED, gap=10)
+
+                add_report_line("Missed Questions", YELLOW, gap=6)
+                if mistakes:
+                    for index, mistake in enumerate(mistakes, start=1):
+                        add_report_line(
+                            f"{index}. {mistake.get('topic', 'Topic')} | {mistake.get('system', 'Lab')}",
+                            YELLOW,
+                        )
+                        add_report_line(f"Question: {mistake.get('question', '')}", TEXT, indent=14)
+                        add_report_line(
+                            f"Your answer: {mistake.get('your_answer', '(blank)')}",
+                            ORANGE,
+                            indent=14,
+                        )
+                        add_report_line(
+                            f"Correct answer: {mistake.get('correct_answer', '')}",
+                            GREEN,
+                            indent=14,
+                            gap=10,
+                        )
+                else:
+                    add_report_line("No wrong answers to review yet.", MUTED)
+                add_report_line("", gap=8)
+                add_report_line("Team Snapshot", YELLOW, gap=4)
+                for insight in player_insights[:5]:
+                    name = insight.get("name", "Player")[:18]
+                    attempts = insight.get("attempts", 0)
+                    accuracy = insight.get("accuracy", 0)
+                    line = f"{name}: {accuracy}% over {attempts} Qs" if attempts else f"{name}: no attempts"
+                    add_report_line(line, TEXT if attempts else MUTED)
+
+                content_height = sum(height for _, _, _, height in report_lines) + 32
+                max_scroll = max(0, content_height - scroll_rect.height)
+                insights_scroll = min(insights_scroll, max_scroll)
+
+                pygame.draw.rect(screen, (11, 16, 26), scroll_rect, border_radius=5)
+                old_clip = screen.get_clip()
+                screen.set_clip(scroll_rect)
+                draw_y = scroll_rect.y + 8 - insights_scroll
+                for text, color, indent, line_height in report_lines:
+                    if text and scroll_rect.y - 22 <= draw_y <= scroll_rect.bottom:
+                        draw_text(screen, small_font, text, color, scroll_rect.x + 12 + indent, draw_y)
+                    draw_y += line_height
+                screen.set_clip(old_clip)
+
+                if max_scroll > 0:
+                    track = pygame.Rect(scroll_rect.right - 10, scroll_rect.y + 6, 4, scroll_rect.height - 12)
+                    thumb_height = max(18, int(track.height * scroll_rect.height / content_height))
+                    thumb_y = track.y + int((track.height - thumb_height) * (insights_scroll / max_scroll))
+                    pygame.draw.rect(screen, (42, 56, 78), track, border_radius=2)
+                    thumb = pygame.Rect(track.x - 3, thumb_y, 10, thumb_height)
+                    pygame.draw.rect(screen, YELLOW, thumb, border_radius=3)
+                    insights_scroll_track_rect = track.inflate(16, 4)
+                    insights_scroll_thumb_rect = thumb.inflate(10, 4)
+                    insights_scroll_max = max_scroll
+                    top_button = pygame.Rect(panel.right - 208, panel.bottom - 35, 92, 28)
+                    more_button = pygame.Rect(panel.right - 106, panel.bottom - 35, 92, 28)
+                    insights_scroll_up_rect = top_button.inflate(16, 16)
+                    insights_scroll_down_rect = more_button.inflate(16, 16)
+                    pygame.draw.rect(screen, (13, 20, 32), top_button, border_radius=4)
+                    pygame.draw.rect(screen, (80, 120, 175), top_button, 1, 4)
+                    pygame.draw.rect(screen, (13, 20, 32), more_button, border_radius=4)
+                    pygame.draw.rect(screen, YELLOW, more_button, 1, 4)
+                    draw_text(screen, small_font, "TOP", MUTED, top_button.centerx, top_button.centery, center=True)
+                    draw_text(screen, small_font, "MORE", YELLOW, more_button.centerx, more_button.centery, center=True)
+                    draw_text(screen, small_font, "Hold S/Down/Space or click MORE", MUTED, panel.x + 24, panel.bottom - 30)
+                else:
+                    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
+                    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
+                    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
+                    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
+                    insights_scroll_max = 0
                 draw_text(
                     screen,
                     small_font,
                     "Press R to reset the shared lab",
                     MUTED,
                     WINDOW_WIDTH // 2,
-                    390,
+                    674,
                     center=True,
                 )
 
@@ -1418,32 +1917,76 @@ def main():
             pygame.draw.rect(screen, PANEL, box, border_radius=8)
             pygame.draw.rect(screen, (80, 120, 175), box, 3, 8)
             draw_text(screen, title_font, "Lab Guide", TEXT, WINDOW_WIDTH // 2, 110, center=True)
-            y = 155
-            draw_text(screen, font, "System Health", YELLOW, 145, y)
+            left_x = 150
+            right_x = 520
+            y = 150
+
+            draw_text(screen, font, "Systems", YELLOW, left_x, y)
             y += 30
             for terminal_id in NORMAL_TERMINALS:
                 task = state.get("tasks", {}).get(terminal_id, {})
                 label = TERMINALS[terminal_id]["label"]
                 health = task.get("health", 0) if isinstance(task, dict) else 0
                 status = task.get("status", "UNKNOWN") if isinstance(task, dict) else "UNKNOWN"
-                draw_text(screen, small_font, f"{label}: {health}%  {status}", TEXT, 165, y)
-                y += 23
-            y += 16
-            guide_rows = [
-                ("Domains", "Data Center: Python Basics. Network Core: Pwn / binary exploitation. Power Grid: Reverse Engineering."),
-                ("Defender", "Press E near a system, solve the challenge, and restore health. All systems at 100% wins."),
-                ("Attacker", "Press E near a system to complete an attack challenge and earn Attack Points."),
-                ("Abilities", "Press X as Attacker. BLACKOUT costs 1, FALSE_ALERT forces critical for 2, MALWARE_INJECTION costs 3."),
-                ("Bonuses", "Matching your specialty gives +5 repair or banks +5 malware damage."),
-                ("Learning", "Every result shows the correct answer, explanation, and real-world relevance."),
+                draw_text(screen, small_font, f"{label}", TEXT, left_x + 20, y)
+                draw_text(screen, small_font, f"{health}% {status}", system_health_color(task, YELLOW), left_x + 190, y)
+                y += 24
+
+            y += 22
+            draw_text(screen, font, "Objectives", YELLOW, left_x, y)
+            y += 30
+            objective_lines = [
+                "Defender: recover as much health as possible before time ends.",
+                "Attacker: destroy as much health as possible before time ends.",
+                "At time 0, highest net recovery/damage wins.",
+                "Use E near the highlighted system.",
             ]
-            for label, text in guide_rows:
-                draw_text(screen, font, label, YELLOW, 145, y)
-                y += 25
-                for wrapped in wrapped_lines(small_font, text, 700):
-                    draw_text(screen, small_font, wrapped, TEXT, 165, y)
-                    y += 20
-                y += 10
+            for line in objective_lines:
+                for wrapped in wrapped_lines(small_font, line, 315):
+                    draw_text(screen, small_font, wrapped, TEXT, left_x + 20, y)
+                    y += 22
+
+            y = 150
+            draw_text(screen, font, "Controls", YELLOW, right_x, y)
+            y += 30
+            control_lines = [
+                "WASD / arrows: move",
+                "E: open nearby challenge",
+                "1-4: answer multiple choice",
+                "Enter: submit typed answer",
+                "X: attacker abilities",
+                "Esc: close panels",
+            ]
+            for line in control_lines:
+                draw_text(screen, small_font, line, TEXT, right_x + 20, y)
+                y += 24
+
+            y += 22
+            draw_text(screen, font, "Specialties", YELLOW, right_x, y)
+            y += 30
+            specialty_lines = [
+                "Python Engineer -> Data Center",
+                "Cryptographer -> Network Core",
+                "Network Analyst -> Power Grid",
+                "Matching system gives +5 bonus.",
+            ]
+            for line in specialty_lines:
+                draw_text(screen, small_font, line, TEXT, right_x + 20, y)
+                y += 24
+
+            y = 455
+            pygame.draw.line(screen, (80, 120, 175), (145, y - 18), (855, y - 18), 1)
+            draw_text(screen, font, "Attacker Abilities", YELLOW, left_x, y)
+            ability_lines = [
+                "BLACKOUT: 1 AP, darkens one defender screen.",
+                "FALSE_ALERT: 2 AP, forces a healthy system critical.",
+                "MALWARE_INJECTION: 3 AP, damages a chosen system.",
+            ]
+            y += 30
+            for line in ability_lines:
+                draw_text(screen, small_font, line, TEXT, left_x + 20, y)
+                y += 23
+            draw_text(screen, small_font, "Results show the correct answer, explanation, and real-world relevance.", MUTED, left_x + 20, 578)
             draw_text(screen, small_font, "Esc to close", MUTED, WINDOW_WIDTH // 2, 610, center=True)
 
         if notice and (notice_until == 0 or now < notice_until):
@@ -1473,6 +2016,12 @@ def main():
                     17,
                 )
 
+        if role_reveal:
+            if now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS:
+                draw_role_reveal(screen, title_font, font, small_font, role_reveal, now)
+            else:
+                role_reveal = None
+
         blackout_remaining = state.get("effects", {}).get("blackout_remaining", 0)
         if blackout_remaining > 0:
             overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -1497,6 +2046,15 @@ def main():
                 center=True,
             )
 
+        if wrong_answer_effect:
+            if now - wrong_answer_effect["started_at"] < WRONG_ANSWER_EFFECT_SECONDS:
+                draw_wrong_answer_flash(screen, wrong_answer_effect, now)
+            else:
+                wrong_answer_effect = None
+
+        display.fill((2, 5, 12))
+        offset_x, offset_y = shake_offset(wrong_answer_effect, now)
+        display.blit(screen, (offset_x, offset_y))
         pygame.display.flip()
         clock.tick(60)
 
