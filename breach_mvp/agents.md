@@ -6,7 +6,6 @@ Every coding prompt must treat this document as current context.
 Every meaningful project change must update this file in the same turn.
 Keep this file strictly between 250 and 300 lines.
 Prefer replacing stale guidance over appending.
-Do not let this become a noisy changelog.
 Do not store secrets, local-only credentials, or personal notes here.
 
 ## Current Project Shape
@@ -30,7 +29,6 @@ Cybersecurity flavor should support play, not bury it.
 The hackathon demo loop should be fast to explain.
 Defender progress should feel cooperative and visible.
 Attacker pressure should come from E challenges and X abilities.
-Failures should teach the player what changed.
 
 ## Core Loop
 Players enter a name and choose a cybersecurity specialty.
@@ -93,7 +91,8 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
-Role reveal starts on full black before fading in the assigned role.
+Role reveal starts with configurable GlitchIntro distortion, a 1.5-second black hold, and a circular spotlight reveal before fading in the assigned role.
+Game-over screens use EndScreenAnimation: confetti for the local winning team and red glitch corruption for the local losing team.
 Avoid letting overlapping panels fight for the same input.
 
 ## Input Map
@@ -123,6 +122,7 @@ Yellow means warning, available action, or unresolved status.
 Wrong answers should trigger a brief red flash and shake effect.
 Orange marks attacker abilities and warning states.
 Do not rely on color alone when text can clarify state.
+Current-player overhead name uses a distinct contrast color instead of appending "(YOU)".
 
 ## Rendering And Sprites
 Engineer sprites live in `assets/sprites/engineer`.
@@ -135,7 +135,6 @@ Terminal sprites and ambient lab props should stay subtle behind gameplay.
 Sprite terminals need readable title/status text and dark-map contrast.
 `update_player_visuals()` smooths server positions locally.
 `draw_player()` selects fix, run, or idle from visual state.
-Keep fallback behavior intact when extending sprites.
 Fix frames exist under `assets/sprites/engineer/fix`.
 The server broadcasts player `activity = "fixing"` after valid interactions.
 All clients show fix animation for players whose public activity is `fixing`.
@@ -223,7 +222,6 @@ Important server-to-client messages include `state_update`, `task_opened`, `task
 Important client-to-server messages include `join`, `select_role`, `ready`, `difficulty_vote`, `move`, and `interact`.
 Other active client-to-server messages include `submit_answer`, `use_ability`, `cancel_interaction`, and `reset_game`.
 Legacy handlers such as `submit_flag`, `kill`, `sabotage_task`, `revive`, `angel_hint`, `call_meeting`, and `meeting_vote` should stay hidden from the demo client.
-Task popups should use active `kind` values such as `task`.
 Keep protocol changes backward-consistent within the current client and server.
 If adding a message type, update both endpoint handling and UI feedback.
 If changing a payload shape, update render code and serialization together.
