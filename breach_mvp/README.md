@@ -78,14 +78,18 @@ Flow:
 - Modular repair/attack challenges with categories, difficulty, optional MCQ
   choices, short-answer prompts, answers, explanations, hints, and learning notes
 - Questions are generated fresh per opened task. With `OPENAI_API_KEY`, the
-  server asks the model for adaptive questions based on recent misses; without
-  a key, it uses local randomized variants.
+  server prepares adaptive questions in the background based on recent misses;
+  without a ready AI question, it uses an instant local randomized variant.
 - Question domains match the hackathon brief:
   - Data Center: Python Basics for secure automation and Python attack mistakes
   - Network Core: Pwn / binary exploitation for service hardening and exploit tooling
   - Power Grid: Reverse Engineering for firmware/control-flow repair and bypass tracing
-- After each challenge, players see the correct answer, explanation, and
-  real-world cybersecurity relevance
+- After each challenge, players see the correct answer, a one-line lesson,
+  explanation, and real-world cybersecurity relevance
+- Repairs, Attack Points, malware damage, and critical alerts show floating
+  feedback and visual pulses over the affected system
+- Mission objective banners and lightweight sound cues make first-time play
+  easier to follow
 - After the round, the game-over screen can open a paginated full report with
   strengths, weak topics, and missed-question review
 - Repair and attack cooldowns are tracked separately, so the other side can

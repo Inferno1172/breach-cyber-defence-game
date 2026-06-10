@@ -46,6 +46,7 @@ Do not add extra combat or social-deduction actions to the demo surface.
 Pressure pads and the Core Server were removed as unused visual clutter.
 Nearby E interactables should be indicated with a yellow outline instead of floating prompt text.
 After pressing E, the client should show a loading overlay while waiting for AI or local challenge generation.
+If no cached AI question is ready, the server should return an instant local challenge and prepare an OpenAI challenge in the background.
 Data Center questions focus on Python Basics.
 Network Core questions rotate through netcat, recvuntil, p64/packing, overflows, bounds checks, canaries, NX/DEP, ASLR, ROP, format strings, and safe input handling.
 Power Grid questions focus on Reverse Engineering.
@@ -91,7 +92,9 @@ Outbound requests flow through `network.send`.
 Client state mirrors server state from `state_update`.
 The client may show optimistic UI notices, but not authoritative outcomes.
 Use `notice`, `notice_color`, and `notice_until` for short feedback.
+Use floating impact feedback and system reaction pulses for repairs, Attack Points, malware damage, and forced critical states.
 Role reveal starts with a dedicated `ASSIGNING ROLES / PREPARING MISSION` GlitchIntro layer, fades to black, eases in the role card for a cinematic hold, then fades into active play.
+After role reveal, show a short objective banner that explains the player's immediate goal.
 The server gives the round timer a small role-reveal grace so players do not lose match time during the cinematic.
 Game-over screens use EndScreenAnimation: confetti for the local winning team and red glitch corruption for the local losing team.
 Avoid letting overlapping panels fight for the same input.
@@ -122,6 +125,7 @@ Green means progress or active success.
 Yellow means warning, available action, or unresolved status.
 Wrong answers should trigger a brief red flash and shake effect.
 Orange marks attacker abilities and warning states.
+Sound cues should be lightweight and generated in code so missing audio devices do not break the client.
 Do not rely on color alone when text can clarify state.
 Current-player overhead name uses a distinct contrast color instead of appending "(YOU)".
 
@@ -159,23 +163,25 @@ Retest movement if terminal size, padding, or map bounds change.
 ## Tasks And Challenges
 `challenges.py` is the source for challenge metadata.
 Each normal terminal has easy, medium, and hard challenge variants.
-Challenge records include title, category, prompt, options, answers, explanation, hint, and relevance.
+Challenge records include title, category, prompt, options, answers, lesson, explanation, hint, and relevance.
 `get_challenge()` normalizes static challenge shape for metadata checks and future content.
 `answer_matches()` is the comparison path for answers.
 MCQ numeric keys map to answer letters; empty options mean typed short answers.
+Local generated questions should be framed as lab tickets, defense checks, restoration tasks, attack simulations, or incident prompts.
 Role bonus text depends on player specialty matching challenge role.
 Wrong living-player answers trigger a side-specific cooldown.
 Repair and attack cooldowns are separate so one side does not lock out the other.
 Defender success increases system health.
 Attacker success awards Attack Points and may bank bonus malware damage.
 Every result should show the correct answer, explanation, and real-world relevance.
+Every result should also show a short one-line lesson as the quick memory hook.
 The in-game Lab Guide is static demo guidance, not a generated challenge handbook.
 Normal repair success is tuned for demo pacing, currently 10 health before specialty bonuses.
 The server deliberately forces some one-word terminology prompts with no answer options.
 If `OPENAI_API_KEY` exists, the server may generate adaptive questions through the OpenAI Responses API.
 The server loads `breach_mvp/.env` before reading `OPENAI_API_KEY` and `OPENAI_MODEL`.
 Keep real keys out of git; `.env` should stay ignored.
-If no API key exists or generation fails, the server falls back to local randomized questions.
+If no API key exists, generation fails, or no cached AI prompt is ready, the server falls back to local randomized questions immediately.
 Learning/adaptation state is lightweight server prompt context, not model training.
 Learning/adaptation state powers paginated full-report insights and resets each new game.
 OpenAI prompts must include the player side, target system, and domain focus.
@@ -289,8 +295,6 @@ Mention checks that could not run.
 ## Completion Checklist
 Relevant files were inspected.
 The requested change was implemented.
-The guide remains within 250-300 lines.
 The guide matches current client and server mechanics.
-README impact was considered.
 No secrets were added.
 No unrelated files were intentionally modified.

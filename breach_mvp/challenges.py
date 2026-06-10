@@ -394,6 +394,16 @@ def relevance_for(challenge_role, category):
     return "This skill supports practical cybersecurity investigation and system recovery."
 
 
+def lesson_from_explanation(explanation):
+    text = str(explanation or "").strip()
+    if not text:
+        return "Remember the core concept and apply it during the next lab action."
+    first_sentence = text.split(". ", 1)[0].strip()
+    if not first_sentence.endswith((".", "!", "?")):
+        first_sentence += "."
+    return first_sentence[:180]
+
+
 def get_challenge(terminal_id, difficulty):
     challenge = CHALLENGES[terminal_id]
     details = challenge["difficulties"][difficulty]
@@ -409,6 +419,7 @@ def get_challenge(terminal_id, difficulty):
         "answers": details["answers"],
         "answer": details["answers"][0],
         "explanation": details["explanation"],
+        "lesson": lesson_from_explanation(details["explanation"]),
         "relevance": relevance_for(challenge["role"], details["category"]),
         "hint": details["hint"],
     }
@@ -433,6 +444,7 @@ def generated_terminology_challenge(terminal_id, action):
         "answers": answers,
         "answer": item["term"],
         "explanation": item["explanation"],
+        "lesson": lesson_from_explanation(item["explanation"]),
         "hint": item["hint"],
         "concept": f"terminology:{item['term'].casefold()}",
         "relevance": item["relevance"],
@@ -857,6 +869,22 @@ def generated_network_challenge(difficulty, action):
     }
 
 
+def mission_question(system_name, action, question):
+    if action == "attack":
+        intros = (
+            f"{system_name} attack simulation:",
+            f"{system_name} intrusion drill:",
+            f"{system_name} red-team prompt:",
+        )
+    else:
+        intros = (
+            f"{system_name} recovery ticket:",
+            f"{system_name} defense check:",
+            f"{system_name} restoration task:",
+        )
+    return f"{random.choice(intros)} {question}"
+
+
 def make_local_challenge(terminal_id, difficulty, profile=None, action="repair", force_terminology=False):
     generators = {
         "terminal_python": generated_python_challenge,
@@ -869,18 +897,20 @@ def make_local_challenge(terminal_id, difficulty, profile=None, action="repair",
     else:
         details = generators[terminal_id](difficulty, action)
     side = "Attack" if action == "attack" else "Defense"
+    question = mission_question(topic["system"], action, details["question"])
     return {
         "id": f"local_{terminal_id}_{action}_{difficulty}_{random.randint(1000, 9999)}",
         "role": topic["role"],
         "title": f"{side}: {details['title']}",
         "category": topic["category"],
         "difficulty": difficulty,
-        "question": details["question"],
-        "prompt": details["question"],
+        "question": question,
+        "prompt": question,
         "options": details["options"],
         "answers": details["answers"],
         "answer": details["answer"],
         "explanation": details["explanation"],
+        "lesson": details.get("lesson") or lesson_from_explanation(details["explanation"]),
         "relevance": details.get("relevance") or relevance_for(topic["role"], topic["category"]),
         "hint": details["hint"],
         "concept": details["concept"],

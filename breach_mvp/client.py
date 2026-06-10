@@ -1,4 +1,5 @@
 import asyncio
+import array
 import json
 import math
 from pathlib import Path
@@ -61,6 +62,9 @@ GAME_OVER_ANIMATION_SECONDS = 6.0
 GAME_OVER_TRANSITION_SECONDS = 0.75
 WRONG_ANSWER_EFFECT_SECONDS = 0.55
 WRONG_ANSWER_SHAKE_PIXELS = 10
+FLOATING_FEEDBACK_SECONDS = 1.35
+SYSTEM_REACTION_SECONDS = 0.9
+OBJECTIVE_BANNER_SECONDS = 3.25
 IDLE_ANIMATION_FPS = 7
 RUN_ANIMATION_FPS = 12
 FIX_ANIMATION_FPS = 10
@@ -160,6 +164,52 @@ def server_uri(argument):
     return f"ws://{argument}:{SERVER_PORT}"
 
 
+def build_tone_sequence(tones, sample_rate=22050):
+    if not pygame.mixer.get_init():
+        return None
+    samples = array.array("h")
+    for frequency, duration, volume in tones:
+        frame_count = max(1, int(sample_rate * duration))
+        fade_frames = max(1, int(sample_rate * min(0.012, duration / 3)))
+        for frame in range(frame_count):
+            envelope = 1.0
+            if frame < fade_frames:
+                envelope = frame / fade_frames
+            elif frame > frame_count - fade_frames:
+                envelope = max(0.0, (frame_count - frame) / fade_frames)
+            value = math.sin(2 * math.pi * frequency * frame / sample_rate)
+            samples.append(int(32767 * volume * envelope * value))
+    try:
+        return pygame.mixer.Sound(buffer=samples.tobytes())
+    except pygame.error:
+        return None
+
+
+def build_game_sounds():
+    try:
+        if not pygame.mixer.get_init():
+            pygame.mixer.init()
+    except pygame.error:
+        return {}
+    return {
+        "correct": build_tone_sequence(((660, 0.07, 0.18), (880, 0.09, 0.16))),
+        "wrong": build_tone_sequence(((180, 0.12, 0.2), (120, 0.14, 0.16))),
+        "ability": build_tone_sequence(((330, 0.05, 0.16), (220, 0.06, 0.18), (440, 0.08, 0.14))),
+        "banner": build_tone_sequence(((440, 0.06, 0.12), (660, 0.08, 0.12))),
+        "victory": build_tone_sequence(((523, 0.08, 0.14), (659, 0.08, 0.14), (784, 0.13, 0.14))),
+        "defeat": build_tone_sequence(((220, 0.12, 0.16), (165, 0.16, 0.16))),
+    }
+
+
+def play_sound(sounds, name):
+    sound = sounds.get(name)
+    if sound:
+        try:
+            sound.play()
+        except pygame.error:
+            pass
+
+
 def specialty_terminal_label(specialty):
     labels = {
         "Python Engineer": "Data Center",
@@ -188,6 +238,111 @@ def draw_text(surface, font, text, color, x, y, center=False):
     else:
         rect.topleft = (x, y)
     surface.blit(rendered, rect)
+
+
+def alpha_text(surface, font, text, color, x, y, alpha, center=True):
+    rendered = font.render(text, True, color)
+    rendered.set_alpha(max(0, min(255, int(alpha))))
+    rect = rendered.get_rect()
+    if center:
+        rect.center = (int(x), int(y))
+    else:
+        rect.topleft = (int(x), int(y))
+    shadow = font.render(text, True, (2, 5, 10))
+    shadow.set_alpha(max(0, min(180, int(alpha))))
+    surface.blit(shadow, rect.move(2, 2))
+    surface.blit(rendered, rect)
+
+
+def impact_color(name):
+    return {
+        "green": GREEN,
+        "red": RED,
+        "orange": ORANGE,
+        "yellow": YELLOW,
+    }.get(name, YELLOW)
+
+
+def add_floating_feedback(items, impact, state, player_id, now):
+    if not impact:
+        return
+    terminal_id = impact.get("terminal_id")
+    terminal = TERMINALS.get(terminal_id) if terminal_id else None
+    if terminal:
+        x = terminal["x"]
+        y = terminal["y"] + 20
+    else:
+        player = state.get("players", {}).get(player_id, {})
+        x = int(player.get("x", WINDOW_WIDTH // 2))
+        y = int(player.get("y", WINDOW_HEIGHT // 2)) - 54
+    text = str(impact.get("text") or "").strip()
+    if not text:
+        return
+    items.append(
+        {
+            "text": text,
+            "x": x,
+            "y": y,
+            "color": impact_color(impact.get("color")),
+            "started_at": now,
+        }
+    )
+
+
+def add_system_reaction(reactions, impact, now):
+    if not impact or not impact.get("terminal_id"):
+        return
+    reactions.append(
+        {
+            "terminal_id": impact["terminal_id"],
+            "color": impact_color(impact.get("color")),
+            "kind": impact.get("kind", "impact"),
+            "started_at": now,
+        }
+    )
+
+
+def draw_floating_feedback(surface, font, items, now):
+    alive = []
+    for item in items:
+        elapsed = now - item["started_at"]
+        if elapsed >= FLOATING_FEEDBACK_SECONDS:
+            continue
+        progress = elapsed / FLOATING_FEEDBACK_SECONDS
+        lift = 46 * progress
+        alpha = 255 * (1.0 - progress)
+        scale_y = item["y"] - lift
+        alpha_text(surface, font, item["text"], item["color"], item["x"], scale_y, alpha)
+        alive.append(item)
+    items[:] = alive
+
+
+def draw_system_reactions(surface, reactions, now):
+    alive = []
+    for reaction in reactions:
+        elapsed = now - reaction["started_at"]
+        if elapsed >= SYSTEM_REACTION_SECONDS:
+            continue
+        terminal = TERMINALS.get(reaction["terminal_id"])
+        if not terminal:
+            continue
+        progress = elapsed / SYSTEM_REACTION_SECONDS
+        radius_x = int(64 + 58 * progress)
+        radius_y = int(34 + 28 * progress)
+        alpha = int(180 * (1.0 - progress))
+        pulse_rect = pygame.Rect(0, 0, radius_x * 2, radius_y * 2)
+        pulse_rect.center = (terminal["x"], terminal["y"] + 52)
+        pulse = pygame.Surface(pulse_rect.size, pygame.SRCALPHA)
+        color = reaction["color"]
+        pygame.draw.ellipse(pulse, (*color, max(0, alpha // 4)), pulse.get_rect())
+        pygame.draw.ellipse(pulse, (*color, max(0, alpha)), pulse.get_rect(), 4)
+        if reaction.get("kind") in ("malware", "false_alert", "wrong"):
+            inner = pulse.get_rect().inflate(-26, -18)
+            if inner.width > 0 and inner.height > 0:
+                pygame.draw.ellipse(pulse, (*RED, max(0, alpha // 2)), inner, 2)
+        surface.blit(pulse, pulse_rect)
+        alive.append(reaction)
+    reactions[:] = alive
 
 
 def compact_number(value):
@@ -585,6 +740,41 @@ def draw_action_strip(surface, small_font, me):
     action = "E challenge  |  X abilities" if is_attacker else "E challenge near a highlighted system"
     draw_text(surface, small_font, goal, TEXT, strip.x + 14, strip.y + 8)
     draw_text(surface, small_font, action, ORANGE if is_attacker else YELLOW, strip.x + 285, strip.y + 8)
+
+
+def start_objective_banner(role, now):
+    is_attacker = role == ROLE_ATTACKER
+    return {
+        "started_at": now,
+        "role": role,
+        "title": "ATTACKER OBJECTIVE" if is_attacker else "DEFENDER OBJECTIVE",
+        "line": (
+            "Earn Attack Points with E. Spend them with X to disrupt the lab."
+            if is_attacker
+            else "Recover lab systems. Press E near highlighted systems."
+        ),
+        "accent": ORANGE if is_attacker else GREEN,
+    }
+
+
+def draw_objective_banner(surface, font, small_font, banner, now):
+    elapsed = now - banner["started_at"]
+    if elapsed >= OBJECTIVE_BANNER_SECONDS:
+        return False
+    fade_in = min(1.0, elapsed / 0.25)
+    fade_out = min(1.0, (OBJECTIVE_BANNER_SECONDS - elapsed) / 0.35)
+    alpha = int(235 * min(fade_in, fade_out))
+    slide = int((1.0 - min(1.0, elapsed / 0.35)) * -18)
+    rect = pygame.Rect(0, 0, 620, 82)
+    rect.center = (WINDOW_WIDTH // 2, 132 + slide)
+    panel = pygame.Surface(rect.size, pygame.SRCALPHA)
+    pygame.draw.rect(panel, (13, 20, 32, alpha), panel.get_rect(), border_radius=8)
+    pygame.draw.rect(panel, (*banner["accent"], alpha), panel.get_rect(), 2, 8)
+    surface.blit(panel, rect)
+    alpha_text(surface, small_font, "MISSION START", MUTED, rect.centerx, rect.y + 18, alpha)
+    alpha_text(surface, font, banner["title"], banner["accent"], rect.centerx, rect.y + 42, alpha)
+    alpha_text(surface, small_font, banner["line"], TEXT, rect.centerx, rect.y + 66, alpha)
+    return True
 
 
 class GlitchIntro:
@@ -1483,11 +1673,16 @@ def main():
     network = NetworkClient(uri)
     network.start()
 
+    try:
+        pygame.mixer.pre_init(22050, -16, 1, 512)
+    except pygame.error:
+        pass
     pygame.init()
     pygame.key.set_repeat(250, 45)
     display = pygame.display.set_mode((WINDOW_WIDTH, WINDOW_HEIGHT))
     pygame.display.set_caption("BREACH Multiplayer MVP")
     screen = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT))
+    sounds = build_game_sounds()
     sprites = load_player_sprites()
     terminal_sprites = load_terminal_sprites()
     clock = pygame.time.Clock()
@@ -1535,7 +1730,10 @@ def main():
     ability_target_mode = ""
     role_reveal = None
     role_reveal_seen = False
+    objective_banner = None
     wrong_answer_effect = None
+    floating_feedback = []
+    system_reactions = []
     report_open = False
     report_page = 0
     end_screen_animation = None
@@ -1849,6 +2047,7 @@ def main():
                     role_reveal = None
                     role_reveal_seen = False
                     wrong_answer_effect = None
+                    objective_banner = None
                 if phase not in ("game_over", "win", "loss"):
                     end_screen_animation = None
                     end_screen_animation_key = None
@@ -1861,7 +2060,12 @@ def main():
                 notice = message["message"]
                 notice_color = GREEN if message["correct"] else RED
                 notice_until = now + 3
-                if not message.get("correct"):
+                add_floating_feedback(floating_feedback, message.get("impact"), state, player_id, now)
+                add_system_reaction(system_reactions, message.get("impact"), now)
+                if message.get("correct"):
+                    play_sound(sounds, "correct")
+                else:
+                    play_sound(sounds, "wrong")
                     wrong_answer_effect = {"started_at": now}
                 set_player_fixing(player_visuals, player_id, False, now)
                 result_popup = message
@@ -1876,6 +2080,9 @@ def main():
                 notice = message["message"]
                 notice_color = ORANGE
                 notice_until = now + 4
+                add_floating_feedback(floating_feedback, message.get("impact"), state, player_id, now)
+                add_system_reaction(system_reactions, message.get("impact"), now)
+                play_sound(sounds, "ability")
             elif message_type == "error":
                 notice = message["message"]
                 notice_color = RED
@@ -1893,12 +2100,18 @@ def main():
                     report_page = 0
                     end_screen_animation = None
                     end_screen_animation_key = None
+                    me = state.get("players", {}).get(player_id, {})
+                    play_sound(
+                        sounds,
+                        "victory" if local_player_won(message["result"], me) else "defeat",
+                    )
                 set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
                 result_popup = None
                 pending_task = None
                 role_reveal = None
                 wrong_answer_effect = None
+                objective_banner = None
 
         reveal_active = bool(
             role_reveal and now - role_reveal["started_at"] < role_reveal_total_seconds(role_reveal)
@@ -2228,6 +2441,7 @@ def main():
                 pygame.draw.line(screen, (20, 28, 42), (0, y), (WINDOW_WIDTH, y))
 
             draw_ambient_lab_props(screen, small_font, now)
+            draw_system_reactions(screen, system_reactions, now)
 
             player = state["players"].get(player_id)
             close_terminal = nearest_terminal(player, state)
@@ -2290,6 +2504,7 @@ def main():
                     )
 
             draw_action_strip(screen, small_font, me)
+            draw_floating_feedback(screen, font, floating_feedback, now)
 
             if ability_menu_open:
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
@@ -2526,11 +2741,13 @@ def main():
                 y = 260
                 details = [
                     ("Correct answer", result_popup.get("correct_answer", "")),
+                    ("Lesson", result_popup.get("lesson", "")),
                     ("Explanation", result_popup.get("explanation", "")),
                     ("Real-world relevance", result_popup.get("relevance", "")),
                 ]
                 for label, text in details:
-                    draw_text(screen, small_font, f"{label}:", YELLOW, 185, y)
+                    label_color = GREEN if label == "Lesson" else YELLOW
+                    draw_text(screen, small_font, f"{label}:", label_color, 185, y)
                     y += 22
                     for line in wrapped_lines(small_font, str(text or "Not available."), 630):
                         draw_text(screen, small_font, line, TEXT, 205, y)
@@ -2731,7 +2948,13 @@ def main():
             if now - role_reveal["started_at"] < role_reveal_total_seconds(role_reveal):
                 draw_role_reveal(screen, title_font, font, small_font, role_reveal, now)
             else:
+                objective_banner = start_objective_banner(role_reveal["role"], now)
+                play_sound(sounds, "banner")
                 role_reveal = None
+
+        if objective_banner:
+            if not draw_objective_banner(screen, font, small_font, objective_banner, now):
+                objective_banner = None
 
         blackout_remaining = state.get("effects", {}).get("blackout_remaining", 0)
         blackout_active = blackout_remaining > 0

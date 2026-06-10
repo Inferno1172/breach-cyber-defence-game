@@ -79,6 +79,7 @@ vote_result_tied = False
 vote_result_tied_options = []
 roles_assigned = False
 ability_blackouts = {}
+openai_cache_inflight = set()
 ATTACKER_ABILITIES = {
     "BLACKOUT": {"cost": 1},
     "FALSE_ALERT": {"cost": 2},
@@ -291,6 +292,7 @@ def openai_challenge_schema():
             "correct_index": {"type": "integer"},
             "answer": {"type": "string"},
             "explanation": {"type": "string"},
+            "lesson": {"type": "string"},
             "hint": {"type": "string"},
             "relevance": {"type": "string"},
             "concept": {"type": "string"},
@@ -303,6 +305,7 @@ def openai_challenge_schema():
             "correct_index",
             "answer",
             "explanation",
+            "lesson",
             "hint",
             "relevance",
             "concept",
@@ -365,6 +368,7 @@ def openai_prompt(player, terminal_id, difficulty, profile, force_short_answer=F
         f"{concept_rotation}"
         "The hackathon challenge statement wants Python Basics, Reverse Engineering, Pwn / binary exploitation, "
         "or expandable cybersecurity domains, so keep the content practical and gameplay-friendly. "
+        "Frame the question as a short in-lab mission ticket, incident, recovery task, or attack simulation. "
         f"Attempts on this system: {profile['attempts']}. {adaptation} "
         f"Keep the question short enough for a Pygame popup. {format_instruction} "
         "Do not repeat the exact examples len(['a','b','c']), nc example.com, or strcmp(input,'open')."
@@ -382,6 +386,7 @@ def call_openai_challenge(player, terminal_id, difficulty, profile, force_short_
                 "content": (
                     "You generate concise cybersecurity training questions for a hackathon game. "
                     "Questions may be four-option MCQs or one-word terminology short answers. "
+                    "The lesson field must be one short takeaway sentence a beginner can remember. "
                     "Return only data matching the supplied JSON schema."
                 ),
             },
@@ -453,12 +458,105 @@ def normalize_generated_challenge(raw, fallback, terminal_id, difficulty, requir
         "answers": answers,
         "answer": correct_answer,
         "explanation": str(raw.get("explanation") or fallback["explanation"])[:300],
+        "lesson": str(raw.get("lesson") or fallback.get("lesson") or fallback["explanation"])[:180],
         "hint": str(raw.get("hint") or fallback["hint"])[:160],
         "relevance": str(raw.get("relevance") or fallback["relevance"])[:300],
         "concept": str(raw.get("concept") or fallback.get("concept") or fallback["category"])[:50],
         "source": "openai",
     }
     return challenge
+
+
+def challenge_cache_key(terminal_id, difficulty, action, force_short_answer):
+    answer_mode = "short" if force_short_answer else "mixed"
+    return f"{terminal_id}:{difficulty}:{action}:{answer_mode}"
+
+
+def snapshot_learning_profile(profile):
+    return {
+        "attempts": int(profile.get("attempts", 0)),
+        "correct_streak": int(profile.get("correct_streak", 0)),
+        "wrong_streak": int(profile.get("wrong_streak", 0)),
+        "last_missed_concept": str(profile.get("last_missed_concept", "")),
+        "last_mastered_concept": str(profile.get("last_mastered_concept", "")),
+        "concepts": dict(profile.get("concepts", {})),
+    }
+
+
+def snapshot_player_for_prompt(player, action):
+    return {
+        "id": player.get("id", ""),
+        "specialty": player.get("specialty", ""),
+        "social_role": ROLE_ATTACKER if action == "attack" else ROLE_DEFENDER,
+        "life_state": "alive",
+    }
+
+
+async def cache_openai_challenge(
+    player_id,
+    cache_key,
+    cache_epoch,
+    terminal_id,
+    difficulty,
+    player_snapshot,
+    profile_snapshot,
+    force_short_answer,
+    fallback,
+):
+    inflight_key = (player_id, cache_key)
+    try:
+        raw = await asyncio.to_thread(
+            call_openai_challenge,
+            player_snapshot,
+            terminal_id,
+            difficulty,
+            profile_snapshot,
+            force_short_answer,
+        )
+        challenge = normalize_generated_challenge(
+            raw,
+            fallback,
+            terminal_id,
+            difficulty,
+            force_short_answer,
+        )
+        if challenge.get("source") != "openai":
+            return
+        challenge["terminal_id"] = terminal_id
+        player = players.get(player_id)
+        if not player:
+            return
+        if player.get("challenge_cache_epoch") != cache_epoch:
+            return
+        cache = player.setdefault("challenge_cache", {})
+        cache[cache_key] = challenge
+        while len(cache) > 8:
+            cache.pop(next(iter(cache)))
+    finally:
+        openai_cache_inflight.discard(inflight_key)
+
+
+def schedule_openai_cache(player, terminal_id, difficulty, action, force_short_answer, fallback, profile):
+    if not OPENAI_API_KEY:
+        return
+    cache_key = challenge_cache_key(terminal_id, difficulty, action, force_short_answer)
+    inflight_key = (player["id"], cache_key)
+    if inflight_key in openai_cache_inflight:
+        return
+    openai_cache_inflight.add(inflight_key)
+    asyncio.create_task(
+        cache_openai_challenge(
+            player["id"],
+            cache_key,
+            player.get("challenge_cache_epoch", 0),
+            terminal_id,
+            difficulty,
+            snapshot_player_for_prompt(player, action),
+            snapshot_learning_profile(profile),
+            force_short_answer,
+            fallback,
+        )
+    )
 
 
 async def challenge_for_player(player, terminal_id, difficulty):
@@ -472,17 +570,17 @@ async def challenge_for_player(player, terminal_id, difficulty):
         action,
         force_terminology=force_short_answer,
     )
-    raw = None
-    if OPENAI_API_KEY:
-        raw = await asyncio.to_thread(
-            call_openai_challenge,
-            player,
-            terminal_id,
-            difficulty,
-            profile,
-            force_short_answer,
-        )
-    challenge = normalize_generated_challenge(raw, fallback, terminal_id, difficulty, force_short_answer)
+    cache_key = challenge_cache_key(terminal_id, difficulty, action, force_short_answer)
+    challenge = player.setdefault("challenge_cache", {}).pop(cache_key, None) or fallback
+    schedule_openai_cache(
+        player,
+        terminal_id,
+        difficulty,
+        action,
+        force_short_answer,
+        fallback,
+        profile,
+    )
     challenge["terminal_id"] = terminal_id
     return challenge
 
@@ -790,6 +888,8 @@ def assign_social_roles():
         player["learning_profile"] = {}
         player["answer_history"] = []
         player["active_challenge"] = None
+        player["challenge_cache"] = {}
+        player["challenge_cache_epoch"] = player.get("challenge_cache_epoch", 0) + 1
         player["activity"] = ""
     roles_assigned = True
 
@@ -841,6 +941,8 @@ def reset_state():
         player["learning_profile"] = {}
         player["answer_history"] = []
         player["active_challenge"] = None
+        player["challenge_cache"] = {}
+        player["challenge_cache_epoch"] = player.get("challenge_cache_epoch", 0) + 1
 
 
 def player_can_attempt_task(player):
@@ -883,6 +985,17 @@ def specialty_bonus_info(player, challenge):
         "track": track,
     }
 
+
+def impact_payload(kind, terminal_id=None, text="", amount=0, color="yellow"):
+    return {
+        "kind": kind,
+        "terminal_id": terminal_id,
+        "text": text,
+        "amount": amount,
+        "color": color,
+    }
+
+
 def apply_system_success(player, task, challenge):
     role = player.get("social_role")
     bonus_applies = specialty_bonus_applies(player, challenge)
@@ -892,6 +1005,13 @@ def apply_system_success(player, task, challenge):
         sync_task_health(task)
         bonus_text = f" Specialty bonus +{SPECIALTY_BONUS}." if bonus_applies else ""
         message = f"{task['system_name']} restored by {repair_amount} to {task['health']}%.{bonus_text}"
+        impact = impact_payload(
+            "repair",
+            task["id"],
+            f"+{repair_amount} REPAIR",
+            repair_amount,
+            "green",
+        )
     elif role == ROLE_ATTACKER and player.get("life_state") == "alive":
         player["attack_points"] = player.get("attack_points", 0) + ATTACK_POINT_REWARD
         if bonus_applies:
@@ -906,9 +1026,20 @@ def apply_system_success(player, task, challenge):
             f"Attack Point acquired. "
             f"Balance: {player['attack_points']}.{bonus_text}"
         )
+        impact_text = f"+{ATTACK_POINT_REWARD} AP"
+        if bonus_applies:
+            impact_text += f"  +{SPECIALTY_BONUS} BONUS"
+        impact = impact_payload(
+            "attack_point",
+            task["id"],
+            impact_text,
+            ATTACK_POINT_REWARD,
+            "orange",
+        )
     else:
         message = "That system is no longer available to you."
-    return message
+        impact = impact_payload("blocked", task.get("id"), "NO EFFECT", 0, "yellow")
+    return message, impact
 
 
 def set_game_over(status, result, reason="objective"):
@@ -1108,13 +1239,15 @@ async def handle_message(websocket, player_id, message):
         record_learning_result(player, terminal_id, challenge, correct, answer)
         player["active_challenge"] = None
         if correct:
-            result_message = apply_system_success(player, task, challenge)
+            result_message, impact = apply_system_success(player, task, challenge)
         elif player.get("life_state") == "alive":
             start_task_cooldown_for_player(player, task)
             action = "attack" if player_attacks_system(player) else "repair"
             result_message = f"Wrong answer. {action.title()} locked for {TASK_COOLDOWN_SECONDS}s."
+            impact = impact_payload("wrong", terminal_id, "LOCKED", 0, "red")
         else:
             result_message = "That system is no longer available to you."
+            impact = impact_payload("blocked", terminal_id, "NO EFFECT", 0, "yellow")
         check_win_loss()
         await send(
             websocket,
@@ -1124,8 +1257,10 @@ async def handle_message(websocket, player_id, message):
                 "correct": correct,
                 "message": result_message,
                 "correct_answer": challenge["answer"],
+                "lesson": challenge.get("lesson", challenge["explanation"]),
                 "explanation": challenge["explanation"],
                 "relevance": challenge["relevance"],
+                "impact": impact,
             },
         )
 
@@ -1156,6 +1291,7 @@ async def handle_message(websocket, player_id, message):
                 return
             ability_blackouts[target["id"]] = now() + BLACKOUT_DURATION_SECONDS
             result_message = f"BLACKOUT launched on {target['name']}."
+            impact = impact_payload("blackout", None, "BLACKOUT", 0, "red")
 
         elif ability == "FALSE_ALERT":
             candidates = healthy_system_ids()
@@ -1169,6 +1305,7 @@ async def handle_message(websocket, player_id, message):
             sync_task_health(task)
             check_win_loss()
             result_message = f"FALSE_ALERT forced {task['system_name']} into CRITICAL at {task['health']}%."
+            impact = impact_payload("false_alert", terminal_id, "CRITICAL", 0, "red")
 
         else:
             terminal_id = message.get("terminal_id")
@@ -1190,6 +1327,13 @@ async def handle_message(websocket, player_id, message):
                 f"MALWARE_INJECTION dealt {malware_damage} damage and reduced {task['system_name']} "
                 f"to {task['health']}%."
             )
+            impact = impact_payload(
+                "malware",
+                terminal_id,
+                f"-{malware_damage} MALWARE",
+                malware_damage,
+                "red",
+            )
 
         player["attack_points"] -= cost
         player.setdefault("ability_cooldowns", {})[ability] = now() + ABILITY_COOLDOWN_SECONDS
@@ -1199,6 +1343,7 @@ async def handle_message(websocket, player_id, message):
                 "type": "ability_result",
                 "ability": ability,
                 "message": result_message,
+                "impact": impact,
             },
         )
 
@@ -1232,6 +1377,8 @@ async def connection_handler(websocket):
         "learning_profile": {},
         "answer_history": [],
         "active_challenge": None,
+        "challenge_cache": {},
+        "challenge_cache_epoch": 0,
         "activity": "",
     }
     clients[player_id] = websocket

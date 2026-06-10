@@ -12,7 +12,7 @@ from challenges import (  # noqa: E402
     get_challenge,
     make_local_challenge,
 )
-from config import DIFFICULTIES, NORMAL_TERMINALS  # noqa: E402
+from config import DIFFICULTIES, INFRASTRUCTURE_SYSTEMS, NORMAL_TERMINALS  # noqa: E402
 
 
 class ChallengeTests(unittest.TestCase):
@@ -22,7 +22,9 @@ class ChallengeTests(unittest.TestCase):
                 challenge = get_challenge(terminal_id, difficulty)
                 self.assertIn("question", challenge)
                 self.assertIn("answers", challenge)
+                self.assertIn("lesson", challenge)
                 self.assertIn("relevance", challenge)
+                self.assertTrue(challenge["lesson"].strip())
                 self.assertNotIn("fragment", challenge)
 
     def test_answer_matching_accepts_letters_and_text(self):
@@ -44,7 +46,10 @@ class ChallengeTests(unittest.TestCase):
                 self.assertEqual(challenge["options"], [])
                 self.assertIn("answer", challenge)
                 self.assertIn("concept", challenge)
+                self.assertIn("lesson", challenge)
                 self.assertIn("relevance", challenge)
+                self.assertIn(INFRASTRUCTURE_SYSTEMS[terminal_id], challenge["question"])
+                self.assertTrue(challenge["lesson"].strip())
                 self.assertNotIn("fragment", challenge)
 
 
