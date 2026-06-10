@@ -177,7 +177,7 @@ The server loads `breach_mvp/.env` before reading `OPENAI_API_KEY` and `OPENAI_M
 Keep real keys out of git; `.env` should stay ignored.
 If no API key exists or generation fails, the server falls back to local randomized questions.
 Learning/adaptation state is lightweight server prompt context, not model training.
-Learning/adaptation state powers scrollable game-over insights and resets each new game.
+Learning/adaptation state powers paginated full-report insights and resets each new game.
 OpenAI prompts must include the player side, target system, and domain focus.
 When adding a challenge, update metadata rather than hard-coding UI copy.
 
