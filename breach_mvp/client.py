@@ -24,6 +24,13 @@ from config import (
     WINDOW_HEIGHT,
     WINDOW_WIDTH,
 )
+from protocol import (
+    RESULT_ATTACKERS_WIN,
+    RESULT_DEFENDERS_WIN,
+    ROLE_ATTACKER,
+    ROLE_DEFENDER,
+    display_social_role,
+)
 
 
 BG = (12, 17, 27)
@@ -88,7 +95,7 @@ REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
 REPORT_PREV_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 185, WINDOW_HEIGHT - 78, 145, 38)
 REPORT_NEXT_RECT = pygame.Rect(WINDOW_WIDTH // 2 + 40, WINDOW_HEIGHT - 78, 145, 38)
 ATTACKER_ABILITY_ROWS = (
-    ("BLACKOUT", 1, "Darken nearest defender screen"),
+    ("BLACKOUT", 1, "Freeze and darken nearest defender screen"),
     ("FALSE_ALERT", 2, "Force a healthy system critical"),
     ("MALWARE_INJECTION", 3, "Choose a system: -15+bonus health"),
 )
@@ -151,14 +158,6 @@ def server_uri(argument):
     if argument.startswith(("ws://", "wss://")):
         return argument
     return f"ws://{argument}:{SERVER_PORT}"
-
-
-def display_social_role(role):
-    labels = {
-        "crewmate": "DEFENDER",
-        "impostor": "ATTACKER",
-    }
-    return labels.get(role, role.upper() if role else "?")
 
 
 def specialty_terminal_label(specialty):
@@ -581,7 +580,7 @@ def draw_action_strip(surface, small_font, me):
     strip = pygame.Rect(24, WINDOW_HEIGHT - 58, 560, 34)
     pygame.draw.rect(surface, (13, 20, 32), strip, border_radius=5)
     pygame.draw.rect(surface, (42, 56, 78), strip, 1, 5)
-    is_attacker = me.get("social_role") == "impostor"
+    is_attacker = me.get("social_role") == ROLE_ATTACKER
     goal = "Goal: destroy the most before time ends" if is_attacker else "Goal: recover the most before time ends"
     action = "E challenge  |  X abilities" if is_attacker else "E challenge near a highlighted system"
     draw_text(surface, small_font, goal, TEXT, strip.x + 14, strip.y + 8)
@@ -829,7 +828,7 @@ def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
 
     role = reveal["role"]
     specialty = reveal.get("specialty") or "Specialist"
-    is_attacker = role == "impostor"
+    is_attacker = role == ROLE_ATTACKER
     role_label = "ATTACKER" if is_attacker else "DEFENDER"
     accent = ORANGE if is_attacker else GREEN
     mission = (
@@ -1033,7 +1032,7 @@ def nearest_terminal(player, state):
     return best_id if best_distance <= INTERACTION_RANGE else None
 
 
-def sabotage_options(state):
+def malware_target_options(state):
     return [
         terminal_id
         for terminal_id in NORMAL_TERMINALS
@@ -1236,7 +1235,7 @@ def draw_guide_attacker(surface, font, small_font, content_rect):
     draw_text(surface, font, "Earn AP by solving attack questions.", ORANGE, banner.centerx, banner.centery, center=True)
 
     rows = [
-        ("BLACKOUT", "1 AP", "Blinds one defender."),
+        ("BLACKOUT", "1 AP", "Freezes and blinds one defender for 10s."),
         ("FALSE_ALERT", "2 AP", "Healthy system -> critical."),
         ("MALWARE_INJECTION", "3 AP", "Damage a chosen system."),
     ]
@@ -1298,15 +1297,15 @@ def draw_lab_guide(surface, title_font, font, small_font, state, active_tab):
         draw_guide_overview(surface, font, small_font, state, content_rect)
 def local_player_won(result, player):
     social_role = player.get("social_role", "")
-    if result == "crewmate_win":
-        return social_role != "impostor"
-    if result == "impostor_win":
-        return social_role == "impostor"
+    if result == RESULT_DEFENDERS_WIN:
+        return social_role != ROLE_ATTACKER
+    if result == RESULT_ATTACKERS_WIN:
+        return social_role == ROLE_ATTACKER
     return False
 
 
 def game_over_title(result, ended_by_timer):
-    if result == "crewmate_win":
+    if result == RESULT_DEFENDERS_WIN:
         return "DEFENDERS HELD THE LAB" if ended_by_timer else "DEFENDERS RESTORED THE LAB"
     if ended_by_timer:
         return "ATTACKERS OVERRAN THE LAB"
@@ -1504,7 +1503,6 @@ def main():
         "players": {},
         "tasks": {terminal_id: False for terminal_id in TERMINALS},
         "timer": 200,
-        "breach_meter": 0,
         "status": "lobby",
         "minimum_players": 2,
         "difficulties": ("easy", "medium", "hard"),
@@ -1525,9 +1523,6 @@ def main():
             "attacker_score": 0,
         },
         "learning_insights": {"self": None, "players": []},
-        "recovery_task": {"active": False, "holder": None},
-        "bodies": {},
-        "manual_disabled_remaining": 0,
         "effects": {"blackout_remaining": 0, "false_alert": None},
     }
     popup = None
@@ -1536,7 +1531,7 @@ def main():
     answer = ""
     guide_open = False
     guide_tab = "overview"
-    sabotage_menu_open = False
+    ability_menu_open = False
     ability_target_mode = ""
     role_reveal = None
     role_reveal_seen = False
@@ -1545,6 +1540,8 @@ def main():
     report_page = 0
     end_screen_animation = None
     end_screen_animation_key = None
+    blackout_snapshot = None
+    blackout_was_active = False
     notice = f"Connecting to {uri}..."
     notice_color = MUTED
     notice_until = 0
@@ -1619,8 +1616,8 @@ def main():
                         result_popup = None
                         pending_task = None
                 elif event.key == pygame.K_ESCAPE:
-                    if sabotage_menu_open:
-                        sabotage_menu_open = False
+                    if ability_menu_open:
+                        ability_menu_open = False
                         ability_target_mode = ""
                     elif guide_open:
                         guide_open = False
@@ -1728,14 +1725,14 @@ def main():
                             "difficulty": difficulties[event.key],
                         }
                     )
-                elif screen_name == "game" and sabotage_menu_open:
+                elif screen_name == "game" and ability_menu_open:
                     if event.key == pygame.K_x:
-                        sabotage_menu_open = False
+                        ability_menu_open = False
                         ability_target_mode = ""
                     elif pygame.K_1 <= event.key <= pygame.K_9:
                         index = event.key - pygame.K_1
                         if ability_target_mode == "malware":
-                            options = sabotage_options(state)
+                            options = malware_target_options(state)
                             if index < len(options):
                                 network.send(
                                     {
@@ -1744,14 +1741,14 @@ def main():
                                         "terminal_id": options[index],
                                     }
                                 )
-                                sabotage_menu_open = False
+                                ability_menu_open = False
                                 ability_target_mode = ""
                         elif index == 0:
                             network.send({"type": "use_ability", "ability": "BLACKOUT"})
-                            sabotage_menu_open = False
+                            ability_menu_open = False
                         elif index == 1:
                             network.send({"type": "use_ability", "ability": "FALSE_ALERT"})
-                            sabotage_menu_open = False
+                            ability_menu_open = False
                         elif index == 2:
                             ability_target_mode = "malware"
                     elif ability_target_mode == "malware" and event.key == pygame.K_BACKSPACE:
@@ -1764,7 +1761,7 @@ def main():
                         set_player_fixing(player_visuals, player_id, True, now)
                         me = state["players"].get(player_id, {})
                         terminal_label = TERMINALS.get(terminal_id, {}).get("label", "System")
-                        if me.get("social_role") == "impostor":
+                        if me.get("social_role") == ROLE_ATTACKER:
                             action_label = "Generating attack challenge"
                         else:
                             action_label = "Generating repair challenge"
@@ -1780,8 +1777,8 @@ def main():
                         notice_until = now + 2
                 elif screen_name == "game" and event.key == pygame.K_x:
                     me = state["players"].get(player_id, {})
-                    if me.get("social_role") == "impostor" and me.get("life_state") == "alive":
-                        sabotage_menu_open = not sabotage_menu_open
+                    if me.get("social_role") == ROLE_ATTACKER and me.get("life_state") == "alive":
+                        ability_menu_open = not ability_menu_open
                         ability_target_mode = ""
 
         while True:
@@ -1821,7 +1818,7 @@ def main():
                     assigned_role = me.get("social_role", "")
                     if (
                         not role_reveal_seen
-                        and assigned_role in ("crewmate", "impostor")
+                        and assigned_role in (ROLE_DEFENDER, ROLE_ATTACKER)
                     ):
                         glitch_intro = GlitchIntro((WINDOW_WIDTH, WINDOW_HEIGHT))
                         glitch_intro.start(now)
@@ -1833,7 +1830,7 @@ def main():
                         }
                         role_reveal_seen = True
                         guide_open = False
-                        sabotage_menu_open = False
+                        ability_menu_open = False
                         ability_target_mode = ""
                         pending_task = None
                         set_player_fixing(player_visuals, player_id, False, now)
@@ -1890,7 +1887,7 @@ def main():
                 previous_result = state.get("result")
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
-                state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
+                state["status"] = "win" if message["result"] == RESULT_DEFENDERS_WIN else "loss"
                 if not was_game_over or previous_result != message["result"]:
                     report_open = False
                     report_page = 0
@@ -2213,7 +2210,7 @@ def main():
             for label, value, color, x in hud_items:
                 draw_hud_metric(screen, font, small_font, label, value, color, x)
             pygame.draw.line(screen, (42, 56, 78), (765, 16), (765, 66), 1)
-            if me.get("social_role") == "impostor" and me.get("life_state") == "alive":
+            if me.get("social_role") == ROLE_ATTACKER and me.get("life_state") == "alive":
                 attack_points = me.get("attack_points", 0)
                 attack_bonus = me.get("attack_bonus", 0)
                 draw_hud_metric(screen, font, small_font, "ATTACK POINTS", str(attack_points), ORANGE, 795)
@@ -2238,19 +2235,19 @@ def main():
                 task = state["tasks"].get(terminal_id, {})
                 complete = task_completed(task)
                 cooling = isinstance(task, dict) and task.get("cooldown_remaining", 0) > 0
-                sabotaged = isinstance(task, dict) and task.get("sabotaged")
+                compromised = isinstance(task, dict) and task.get("compromised")
                 color = system_health_color(task, terminal["color"])
-                if sabotaged and not complete:
+                if compromised and not complete:
                     color = RED
                 if isinstance(task, dict) and "health" in task and cooling:
-                    action_label = "Attack" if me.get("social_role") == "impostor" else "Repair"
+                    action_label = "Attack" if me.get("social_role") == ROLE_ATTACKER else "Repair"
                     terminal_status = (
                         f"{action_label} lock {task.get('cooldown_remaining')}s | "
                         f"{task.get('health', 0)}%"
                     )
                 elif isinstance(task, dict) and "health" in task:
                     terminal_status = f"{task.get('status', 'STABLE')} {task.get('health', 0)}%"
-                elif sabotaged:
+                elif compromised:
                     terminal_status = f"DISRUPTED {task.get('difficulty', '').upper()}"
                 else:
                     terminal_status = f"{task.get('difficulty', difficulty).upper()} repair"
@@ -2294,7 +2291,7 @@ def main():
 
             draw_action_strip(screen, small_font, me)
 
-            if sabotage_menu_open:
+            if ability_menu_open:
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
                 overlay.fill((0, 0, 0, 170))
                 screen.blit(overlay, (0, 0))
@@ -2316,7 +2313,7 @@ def main():
                         210,
                         center=True,
                     )
-                    options = sabotage_options(state)
+                    options = malware_target_options(state)
                     if options:
                         for index, terminal_id in enumerate(options, start=1):
                             task = state["tasks"].get(terminal_id, {})
@@ -2550,7 +2547,7 @@ def main():
                 )
 
             if state["status"] in ("win", "loss"):
-                result = state.get("result") or ("crewmate_win" if state["status"] == "win" else "impostor_win")
+                result = state.get("result") or (RESULT_DEFENDERS_WIN if state["status"] == "win" else RESULT_ATTACKERS_WIN)
                 me = state["players"].get(player_id, {})
                 player_won = local_player_won(result, me)
                 animation_mode = "victory" if player_won else "defeat"
@@ -2582,7 +2579,7 @@ def main():
                 attacker_text = compact_number(attacker_score)
                 ended_by_timer = state.get("game_over_reason") == "timer"
                 title = game_over_title(result, ended_by_timer)
-                defenders_won = result == "crewmate_win"
+                defenders_won = result == RESULT_DEFENDERS_WIN
                 if ended_by_timer and defenders_won:
                     detail = f"Final lab health {average_text}% vs starting {baseline_text}%"
                     score_line = f"Net recovered: +{defender_text}%"
@@ -2737,7 +2734,12 @@ def main():
                 role_reveal = None
 
         blackout_remaining = state.get("effects", {}).get("blackout_remaining", 0)
-        if blackout_remaining > 0:
+        blackout_active = blackout_remaining > 0
+        if blackout_active:
+            if not blackout_was_active or blackout_snapshot is None:
+                blackout_snapshot = screen.copy()
+            else:
+                screen.blit(blackout_snapshot, (0, 0))
             overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
             overlay.fill((0, 0, 0, 210))
             screen.blit(overlay, (0, 0))
@@ -2759,6 +2761,9 @@ def main():
                 WINDOW_HEIGHT // 2 + 30,
                 center=True,
             )
+        else:
+            blackout_snapshot = None
+        blackout_was_active = blackout_active
 
         if wrong_answer_effect:
             if now - wrong_answer_effect["started_at"] < WRONG_ANSWER_EFFECT_SECONDS:

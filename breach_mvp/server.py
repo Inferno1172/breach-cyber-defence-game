@@ -9,43 +9,29 @@ import urllib.request
 import uuid
 
 from challenges import (
-    CHALLENGES,
-    RECOVERY_CHALLENGE,
     TERMINAL_TOPICS,
     TERMINOLOGY_CHANCE,
     answer_matches,
-    get_challenge,
     make_local_challenge,
-    next_difficulty,
 )
 from config import (
     ABILITY_COOLDOWN_SECONDS,
-    ANGEL_HINT_RANGE,
     ATTACK_POINT_REWARD,
     BLACKOUT_DURATION_SECONDS,
-    BODY_REPORT_RANGE,
     BROADCAST_HZ,
     DIFFICULTIES,
     GAME_DURATION_SECONDS,
     INFRASTRUCTURE_SYSTEMS,
     INTERACTION_RANGE,
-    MANUAL_DISABLE_SECONDS,
     MALWARE_DAMAGE,
     MAX_X,
     MAX_Y,
-    MEETING_BUTTON,
-    MEETING_DURATION_SECONDS,
     MIN_PLAYERS,
     MIN_X,
     MIN_Y,
     NORMAL_TERMINALS,
     PLAYER_RADIUS,
-    REPAIR_BEACON_CHANCE,
-    RECOVERY_INTERVAL_SECONDS,
-    RECOVERY_TASK,
-    REVIVE_RANGE,
     ROLE_REVEAL_GRACE_SECONDS,
-    SABOTAGE_COOLDOWN_SECONDS,
     SERVER_HOST,
     SERVER_PORT,
     SPAWN_POINTS,
@@ -59,14 +45,29 @@ from config import (
     TERMINALS,
     ROLE_COLORS,
 )
+from game_rules import (
+    all_systems_offline as rules_all_systems_offline,
+    all_systems_restored as rules_all_systems_restored,
+    average_system_health as rules_average_system_health,
+    challenge_track as rules_challenge_track,
+    specialty_bonus_applies as rules_specialty_bonus_applies,
+    sync_system_task,
+    system_score_summary as rules_system_score_summary,
+    system_status,
+    timed_match_result,
+)
+from protocol import (
+    ACTIVE_SOCIAL_ROLES,
+    RESULT_ATTACKERS_WIN,
+    RESULT_DEFENDERS_WIN,
+    ROLE_ATTACKER,
+    ROLE_DEFENDER,
+)
 
 
 clients = {}
 players = {}
 tasks = {}
-bodies = {}
-known_fragments = []
-breach_meter = 0
 game_started_at = None
 game_status = "lobby"
 game_result = None
@@ -77,13 +78,6 @@ vote_result_seconds = 3
 vote_result_tied = False
 vote_result_tied_options = []
 roles_assigned = False
-meeting = None
-recovery_task = {
-    "active": False,
-    "holder": None,
-    "next_spawn_at": None,
-}
-manual_disabled_until = 0
 ability_blackouts = {}
 ATTACKER_ABILITIES = {
     "BLACKOUT": {"cost": 1},
@@ -124,36 +118,15 @@ def fresh_tasks(base_difficulty="easy"):
             "cooldown_until": 0,
             "repair_cooldown_until": 0,
             "attack_cooldown_until": 0,
-            "sabotaged": False,
+            "compromised": False,
             "difficulty": base_difficulty,
-            "awarded_fragment": None,
         }
         for terminal_id in NORMAL_TERMINALS
     }
 
 
-def system_status(health):
-    if health >= 100:
-        return "RESTORED"
-    if health <= 0:
-        return "OFFLINE"
-    if health <= 25:
-        return "CRITICAL"
-    if health <= 50:
-        return "DEGRADED"
-    return "STABLE"
-
-
-def clamp_health(value):
-    return max(0, min(100, int(value)))
-
-
 def sync_task_health(task):
-    task["health"] = clamp_health(task["health"])
-    task["status"] = system_status(task["health"])
-    task["completed"] = task["health"] >= 100
-    if task["health"] >= 100:
-        task["sabotaged"] = False
+    sync_system_task(task)
 
 
 tasks = fresh_tasks()
@@ -536,42 +509,19 @@ def serialize_effects(viewer_id):
 
 
 def average_system_health():
-    if not tasks:
-        return 0
-    return sum(task["health"] for task in tasks.values()) / len(tasks)
+    return rules_average_system_health(tasks)
 
 
 def system_score_summary():
-    if not tasks:
-        return {
-            "baseline_health": SYSTEM_START_HEALTH,
-            "average_health": 0,
-            "net_health": -SYSTEM_START_HEALTH,
-            "defender_score": 0,
-            "attacker_score": SYSTEM_START_HEALTH,
-        }
-    average_health = round(average_system_health(), 1)
-    net_health = round(average_health - SYSTEM_START_HEALTH, 1)
-    return {
-        "baseline_health": SYSTEM_START_HEALTH,
-        "average_health": average_health,
-        "net_health": net_health,
-        "defender_score": round(max(0, net_health), 1),
-        "attacker_score": round(max(0, -net_health), 1),
-    }
-
-
-def sync_breach_meter_to_systems():
-    global breach_meter
-    breach_meter = 100 - int(average_system_health())
+    return rules_system_score_summary(tasks, SYSTEM_START_HEALTH)
 
 
 def all_systems_restored():
-    return all(task["health"] >= 100 for task in tasks.values())
+    return rules_all_systems_restored(tasks)
 
 
 def all_systems_offline():
-    return all(task["health"] <= 0 for task in tasks.values())
+    return rules_all_systems_offline(tasks)
 
 
 def active_players():
@@ -587,23 +537,6 @@ def specialty_taken_by_other(player_id, specialty):
     )
 
 
-def living_voters():
-    return [
-        player
-        for player in active_players()
-        if player.get("life_state") == "alive"
-        and player.get("social_role") in ("crewmate", "impostor")
-    ]
-
-
-def living_crewmates():
-    return [
-        player
-        for player in active_players()
-        if player.get("life_state") == "alive" and player.get("social_role") == "crewmate"
-    ]
-
-
 def distance(a, b):
     return math.hypot(a["x"] - b["x"], a["y"] - b["y"])
 
@@ -615,10 +548,6 @@ def point_distance(player, point):
 def terminal_in_range(player, terminal_id):
     terminal = TERMINALS[terminal_id]
     return point_distance(player, terminal) <= INTERACTION_RANGE
-
-
-def recovery_in_range(player):
-    return point_distance(player, RECOVERY_TASK) <= INTERACTION_RANGE
 
 
 def circle_hits_rect(cx, cy, radius, rect):
@@ -649,11 +578,6 @@ def position_blocked(x, y):
 def move_player(player, dx, dy):
     next_x = max(MIN_X, min(MAX_X, player["x"] + dx))
     next_y = max(MIN_Y, min(MAX_Y, player["y"] + dy))
-
-    if player.get("life_state") in ("ghost", "angel", "ghost_crewmate"):
-        player["x"] = next_x
-        player["y"] = next_y
-        return
 
     if not position_blocked(next_x, player["y"]):
         player["x"] = next_x
@@ -700,31 +624,8 @@ def serialize_tasks(viewer_id=None):
     return result
 
 
-def serialize_meeting():
-    if not meeting:
-        return {"active": False, "votes": {}, "time_remaining": 0}
-    return {
-        **meeting,
-        "active": True,
-        "time_remaining": max(0, int(meeting["ends_at"] - now())),
-    }
-
-
-def serialize_recovery_task():
-    next_spawn_at = recovery_task.get("next_spawn_at")
-    return {
-        "active": recovery_task["active"],
-        "holder": recovery_task["holder"],
-        "x": RECOVERY_TASK["x"],
-        "y": RECOVERY_TASK["y"],
-        "label": RECOVERY_TASK["label"],
-        "next_spawn_in": 0 if next_spawn_at is None else max(0, int(next_spawn_at - now())),
-    }
-
-
 def serialize_player(player, viewer_id):
     is_self = player["id"] == viewer_id
-    current_time = now()
     serialized = {
         "id": player["id"],
         "name": player["name"],
@@ -744,14 +645,6 @@ def serialize_player(player, viewer_id):
         serialized.update(
             {
                 "social_role": player.get("social_role", ""),
-                "has_revive_beacon": player.get("has_revive_beacon", False),
-                "sabotage_cooldown_remaining": max(
-                    0,
-                    int(
-                        SABOTAGE_COOLDOWN_SECONDS
-                        - (current_time - player.get("last_sabotage_at", 0))
-                    ),
-                ),
                 "attack_points": player.get("attack_points", 0),
                 "attack_bonus": player.get("attack_bonus", 0),
                 "ability_cooldowns_remaining": {
@@ -795,13 +688,11 @@ def public_state(viewer_id):
             difficulty_votes[vote] += 1
 
     phase = "game_over" if game_status in ("win", "loss") else game_status
-    sync_breach_meter_to_systems()
     restored_progress = average_system_health() / 100
     return {
         "players": serialize_players(viewer_id),
         "tasks": serialize_tasks(viewer_id),
         "timer": current_timer(),
-        "breach_meter": breach_meter,
         "status": game_status,
         "phase": phase,
         "result": game_result,
@@ -816,15 +707,10 @@ def public_state(viewer_id):
         "global_progress": restored_progress,
         "score": system_score_summary(),
         "learning_insights": serialize_learning_insights(viewer_id),
-        "meeting": serialize_meeting(),
-        "recovery_task": serialize_recovery_task(),
-        "bodies": bodies,
-        "manual_disabled_remaining": max(0, int(manual_disabled_until - now())),
         "effects": serialize_effects(viewer_id),
         "map_indicators": {
             "active_tasks": list(tasks),
-            "sabotaged_tasks": [tid for tid, task in tasks.items() if task["sabotaged"]],
-            "recovery_task": recovery_task["active"],
+            "compromised_tasks": [tid for tid, task in tasks.items() if task["compromised"]],
         },
     }
 
@@ -890,16 +776,14 @@ def start_game_if_voted():
 def assign_social_roles():
     global roles_assigned
     roster = active_players()
-    impostor = random.choice(roster)
+    attacker = random.choice(roster)
     for index, player in enumerate(roster):
         spawn = SPAWN_POINTS[index % len(SPAWN_POINTS)]
         player["x"] = spawn["x"]
         player["y"] = spawn["y"]
-        player["social_role"] = "impostor" if player["id"] == impostor["id"] else "crewmate"
+        player["social_role"] = ROLE_ATTACKER if player["id"] == attacker["id"] else ROLE_DEFENDER
         player["life_state"] = "alive"
         player["alive"] = True
-        player["has_revive_beacon"] = False
-        player["last_sabotage_at"] = now() - SABOTAGE_COOLDOWN_SECONDS
         player["attack_points"] = 0
         player["attack_bonus"] = 0
         player["ability_cooldowns"] = {}
@@ -911,32 +795,23 @@ def assign_social_roles():
 
 
 def start_game_after_vote_results():
-    global game_started_at, game_status, tasks, recovery_task
+    global game_started_at, game_status, tasks
     if game_status != "vote_results" or vote_result_started_at is None:
         return
     if now() - vote_result_started_at >= vote_result_seconds:
         tasks = fresh_tasks(selected_difficulty)
-        sync_breach_meter_to_systems()
-        known_fragments.clear()
-        bodies.clear()
         ability_blackouts.clear()
         assign_social_roles()
         game_status = "playing"
         game_started_at = now() + ROLE_REVEAL_GRACE_SECONDS
-        recovery_task = {
-            "active": False,
-            "holder": None,
-            "next_spawn_at": game_started_at + RECOVERY_INTERVAL_SECONDS,
-        }
 
 
 def reset_state():
-    global breach_meter, game_started_at, game_status, selected_difficulty, game_result
+    global game_started_at, game_status, selected_difficulty, game_result
     global game_over_reason
     global vote_result_started_at, vote_result_tied, vote_result_tied_options, tasks
-    global roles_assigned, meeting, recovery_task, manual_disabled_until
+    global roles_assigned
     global ability_blackouts
-    breach_meter = 0
     game_started_at = None
     game_status = "lobby"
     game_result = None
@@ -946,13 +821,7 @@ def reset_state():
     vote_result_tied = False
     vote_result_tied_options = []
     tasks = fresh_tasks()
-    sync_breach_meter_to_systems()
-    known_fragments.clear()
-    bodies.clear()
     roles_assigned = False
-    meeting = None
-    recovery_task = {"active": False, "holder": None, "next_spawn_at": None}
-    manual_disabled_until = 0
     ability_blackouts.clear()
     for index, player in enumerate(active_players()):
         player["x"] = 100 + (index % 6) * 45
@@ -965,7 +834,6 @@ def reset_state():
         player["social_role"] = ""
         player["life_state"] = "lobby"
         player["alive"] = False
-        player["has_revive_beacon"] = False
         player["activity"] = ""
         player["attack_points"] = 0
         player["attack_bonus"] = 0
@@ -978,39 +846,27 @@ def reset_state():
 def player_can_attempt_task(player):
     role = player.get("social_role")
     life_state = player.get("life_state")
-    return (
-        (role in ("crewmate", "impostor") and life_state == "alive")
-        or (role == "crewmate" and life_state in ("ghost", "ghost_crewmate"))
-    )
-
-
-def player_contributes_progress(player):
-    return player.get("social_role") == "crewmate" and player.get("life_state") == "alive"
+    return role in ACTIVE_SOCIAL_ROLES and life_state == "alive"
 
 
 def player_attacks_system(player):
-    return player.get("social_role") == "impostor" and player.get("life_state") == "alive"
+    return player.get("social_role") == ROLE_ATTACKER and player.get("life_state") == "alive"
 
 
 def system_available_for_player(player, task):
     if player_attacks_system(player):
         return task["health"] > 0
-    if player.get("social_role") == "crewmate":
+    if player.get("social_role") == ROLE_DEFENDER:
         return task["health"] < 100
     return False
 
 
 def specialty_bonus_applies(player, challenge):
-    return bool(challenge.get("role") and player.get("specialty") == challenge["role"])
+    return rules_specialty_bonus_applies(player.get("specialty"), challenge.get("role"))
 
 
 def challenge_track(challenge):
-    tracks = {
-        "Python Engineer": "programming",
-        "Cryptographer": "pwn",
-        "Network Analyst": "reverse engineering",
-    }
-    return tracks.get(challenge.get("role"), "specialty")
+    return rules_challenge_track(challenge.get("role"))
 
 
 def specialty_bonus_info(player, challenge):
@@ -1027,34 +883,16 @@ def specialty_bonus_info(player, challenge):
         "track": track,
     }
 
-
-def maybe_award_repair_beacon(player):
-    if player.get("has_revive_beacon"):
-        return False
-    if player.get("social_role") != "crewmate" or player.get("life_state") != "alive":
-        return False
-    if random.random() >= REPAIR_BEACON_CHANCE:
-        return False
-    player["has_revive_beacon"] = True
-    return True
-
-
 def apply_system_success(player, task, challenge):
     role = player.get("social_role")
     bonus_applies = specialty_bonus_applies(player, challenge)
-    if role == "crewmate" and player.get("life_state") == "alive":
+    if role == ROLE_DEFENDER and player.get("life_state") == "alive":
         repair_amount = SYSTEM_HEALTH_DELTA + (SPECIALTY_BONUS if bonus_applies else 0)
         task["health"] += repair_amount
         sync_task_health(task)
-        if task["completed"]:
-            task["awarded_fragment"] = challenge["fragment"]
-            if challenge["fragment"] not in known_fragments:
-                known_fragments.append(challenge["fragment"])
-        beacon_awarded = maybe_award_repair_beacon(player)
         bonus_text = f" Specialty bonus +{SPECIALTY_BONUS}." if bonus_applies else ""
-        beacon_text = " Recovery Beacon acquired." if beacon_awarded else ""
-        message = f"{task['system_name']} restored by {repair_amount} to {task['health']}%.{bonus_text}{beacon_text}"
-    elif role == "impostor" and player.get("life_state") == "alive":
+        message = f"{task['system_name']} restored by {repair_amount} to {task['health']}%.{bonus_text}"
+    elif role == ROLE_ATTACKER and player.get("life_state") == "alive":
         player["attack_points"] = player.get("attack_points", 0) + ATTACK_POINT_REWARD
         if bonus_applies:
             player["attack_bonus"] = player.get("attack_bonus", 0) + SPECIALTY_BONUS
@@ -1069,13 +907,8 @@ def apply_system_success(player, task, challenge):
             f"Balance: {player['attack_points']}.{bonus_text}"
         )
     else:
-        message = "Ghost repaired it. No system health changed."
-    sync_breach_meter_to_systems()
+        message = "That system is no longer available to you."
     return message
-
-
-def player_can_vote(player):
-    return player in living_voters()
 
 
 def set_game_over(status, result, reason="objective"):
@@ -1087,66 +920,20 @@ def set_game_over(status, result, reason="objective"):
 
 
 def finish_match_by_timer():
-    score = system_score_summary()
-    if score["net_health"] >= 0:
-        set_game_over("win", "crewmate_win", "timer")
-    else:
-        set_game_over("loss", "impostor_win", "timer")
+    result = timed_match_result(tasks, SYSTEM_START_HEALTH)
+    status = "win" if result == RESULT_DEFENDERS_WIN else "loss"
+    set_game_over(status, result, "timer")
 
 
 def check_win_loss():
-    if game_status not in ("playing", "meeting"):
+    if game_status != "playing":
         return
     if all_systems_restored():
-        set_game_over("win", "crewmate_win", "objective")
+        set_game_over("win", RESULT_DEFENDERS_WIN, "objective")
     elif all_systems_offline():
-        set_game_over("loss", "impostor_win", "objective")
+        set_game_over("loss", RESULT_ATTACKERS_WIN, "objective")
     elif current_timer() <= 0:
         finish_match_by_timer()
-
-
-def spawn_recovery_task_if_needed():
-    if game_status != "playing" or recovery_task["active"] or recovery_task["holder"]:
-        return
-    next_spawn_at = recovery_task.get("next_spawn_at")
-    if next_spawn_at is not None and now() >= next_spawn_at:
-        recovery_task["active"] = True
-
-
-def start_meeting(reason, caller_id):
-    global game_status, meeting
-    game_status = "meeting"
-    meeting = {
-        "reason": reason,
-        "called_by": caller_id,
-        "votes": {},
-        "ends_at": now() + MEETING_DURATION_SECONDS,
-    }
-
-
-def finish_meeting():
-    global game_status, meeting
-    if not meeting:
-        return
-    voters = living_voters()
-    eligible_count = len(voters)
-    tally = {}
-    for vote in meeting["votes"].values():
-        tally[vote] = tally.get(vote, 0) + 1
-    ejected_id = None
-    if tally:
-        top_count = max(tally.values())
-        top_targets = [target for target, count in tally.items() if count == top_count]
-        if len(top_targets) == 1 and top_count > eligible_count / 2:
-            ejected_id = top_targets[0]
-    if ejected_id and ejected_id != "skip" and ejected_id in players:
-        target = players[ejected_id]
-        target["life_state"] = "ghost"
-        target["alive"] = False
-        bodies.pop(ejected_id, None)
-    meeting = None
-    game_status = "playing"
-    check_win_loss()
 
 
 def nearest_defender(attacker, requested_id=None):
@@ -1155,7 +942,7 @@ def nearest_defender(attacker, requested_id=None):
         for player in active_players()
         if player["id"] != attacker["id"]
         and player.get("life_state") == "alive"
-        and player.get("social_role") == "crewmate"
+        and player.get("social_role") == ROLE_DEFENDER
     ]
     if requested_id:
         candidates = [player for player in candidates if player["id"] == requested_id]
@@ -1170,40 +957,7 @@ def healthy_system_ids():
     ]
 
 
-def remove_fragment_if_unrestored(task):
-    if task["health"] < 100 and task.get("awarded_fragment") in known_fragments:
-        known_fragments.remove(task["awarded_fragment"])
-        task["awarded_fragment"] = None
-
-
-def nearest_body(player):
-    nearby = [
-        body
-        for body in bodies.values()
-        if math.hypot(player["x"] - body["x"], player["y"] - body["y"]) <= BODY_REPORT_RANGE
-    ]
-    return min(
-        nearby,
-        key=lambda body: math.hypot(player["x"] - body["x"], player["y"] - body["y"]),
-        default=None,
-    )
-
-
-def nearest_ghost(player):
-    candidates = [
-        target
-        for target in active_players()
-        if target["id"] != player["id"]
-        and target.get("social_role") == "crewmate"
-        and target.get("life_state") in ("ghost", "angel", "ghost_crewmate")
-        and distance(player, target) <= REVIVE_RANGE
-    ]
-    return min(candidates, key=lambda target: distance(player, target), default=None)
-
-
 async def handle_message(websocket, player_id, message):
-    global breach_meter, manual_disabled_until
-
     message_type = message.get("type")
     player = players[player_id]
 
@@ -1255,9 +1009,7 @@ async def handle_message(websocket, player_id, message):
         start_game_if_voted()
 
     elif message_type == "move":
-        if game_status not in ("playing", "meeting"):
-            return
-        if game_status == "meeting" and player.get("life_state") == "alive":
+        if game_status != "playing":
             return
         try:
             dx = max(-8.0, min(8.0, float(message.get("dx", 0))))
@@ -1272,37 +1024,12 @@ async def handle_message(websocket, player_id, message):
             await send_error(websocket, "Interactions are only available during play.")
             return
         terminal_id = message.get("terminal_id")
-        if terminal_id == "recovery_task":
-            if not recovery_task["active"] or not recovery_in_range(player):
-                await send_error(websocket, "No recovery system is available here.")
-                return
-            if player.get("life_state") != "alive" or player.get("social_role") != "crewmate":
-                await send_error(websocket, "Only living defenders can recover a beacon.")
-                return
-            if player.get("has_revive_beacon"):
-                await send_error(websocket, "You already carry a Recovery Beacon.")
-                return
-            set_player_activity(player, "fixing")
-            await send(
-                websocket,
-                {
-                    "type": "task_opened",
-                    "kind": "recovery",
-                    "terminal_id": "recovery_task",
-                    "title": RECOVERY_CHALLENGE["title"],
-                    "question": RECOVERY_CHALLENGE["prompt"],
-                    "options": RECOVERY_CHALLENGE["options"],
-                    "hint": RECOVERY_CHALLENGE["hint"],
-                    "role_bonus": False,
-                },
-            )
-            return
         if terminal_id not in tasks:
             await send_error(websocket, "Unknown terminal.")
             return
         task = tasks[terminal_id]
         if not player_can_attempt_task(player):
-            await send_error(websocket, "Only defenders, attackers, and ghosts can use infrastructure systems.")
+            await send_error(websocket, "Only active defenders and attackers can use infrastructure systems.")
             return
         if not system_available_for_player(player, task):
             if player_attacks_system(player):
@@ -1350,34 +1077,6 @@ async def handle_message(websocket, player_id, message):
         terminal_id = message.get("terminal_id")
         answer = message.get("answer", "")
         set_player_activity(player, "")
-        if terminal_id == "recovery_task":
-            if not recovery_task["active"] or not recovery_in_range(player):
-                await send_error(websocket, "Recovery system is no longer available.")
-                return
-            if player.get("life_state") != "alive" or player.get("social_role") != "crewmate":
-                await send_error(websocket, "Only living defenders can recover a beacon.")
-                return
-            if player.get("has_revive_beacon"):
-                await send_error(websocket, "You already carry a Recovery Beacon.")
-                return
-            correct = answer_matches(RECOVERY_CHALLENGE, answer)
-            if correct:
-                recovery_task["active"] = False
-                recovery_task["holder"] = player_id
-                player["has_revive_beacon"] = True
-            await send(
-                websocket,
-                {
-                    "type": "task_result",
-                    "terminal_id": terminal_id,
-                    "correct": correct,
-                    "message": "Revive Beacon acquired!" if correct else "Wrong answer. No beacon acquired.",
-                    "correct_answer": RECOVERY_CHALLENGE["answers"][0],
-                    "explanation": RECOVERY_CHALLENGE["explanation"],
-                    "relevance": "Forensics artifacts help responders recover evidence, trace user actions, and restore operations after compromise.",
-                },
-            )
-            return
         if terminal_id not in tasks:
             await send_error(websocket, "Unknown terminal.")
             return
@@ -1401,10 +1100,10 @@ async def handle_message(websocket, player_id, message):
             return
 
         session = player.get("active_challenge") or {}
-        if session.get("terminal_id") == terminal_id:
-            challenge = session.get("challenge") or get_challenge(terminal_id, task["difficulty"])
-        else:
-            challenge = get_challenge(terminal_id, task["difficulty"])
+        if session.get("terminal_id") != terminal_id or not session.get("challenge"):
+            await send_error(websocket, "Open the challenge before submitting an answer.")
+            return
+        challenge = session["challenge"]
         correct = answer_matches(challenge, answer)
         record_learning_result(player, terminal_id, challenge, correct, answer)
         player["active_challenge"] = None
@@ -1415,7 +1114,7 @@ async def handle_message(websocket, player_id, message):
             action = "attack" if player_attacks_system(player) else "repair"
             result_message = f"Wrong answer. {action.title()} locked for {TASK_COOLDOWN_SECONDS}s."
         else:
-            result_message = "Ghost answer was wrong. No lab penalty applied."
+            result_message = "That system is no longer available to you."
         check_win_loss()
         await send(
             websocket,
@@ -1430,19 +1129,12 @@ async def handle_message(websocket, player_id, message):
             },
         )
 
-    elif message_type == "submit_flag":
-        set_player_activity(player, "")
-        await send_error(websocket, "Core Server and final flag flow are removed in this demo.")
-
-    elif message_type == "kill":
-        await send_error(websocket, "Direct defender elimination is disabled. Use attacker abilities.")
-
     elif message_type == "cancel_interaction":
         set_player_activity(player, "")
         player["active_challenge"] = None
 
     elif message_type == "use_ability":
-        if game_status != "playing" or player.get("social_role") != "impostor" or player.get("life_state") != "alive":
+        if game_status != "playing" or player.get("social_role") != ROLE_ATTACKER or player.get("life_state") != "alive":
             return
         ability = str(message.get("ability", "")).upper()
         if ability not in ATTACKER_ABILITIES:
@@ -1473,10 +1165,8 @@ async def handle_message(websocket, player_id, message):
             terminal_id = random.choice(candidates)
             task = tasks[terminal_id]
             task["health"] = min(task["health"], 25)
-            task["sabotaged"] = True
+            task["compromised"] = True
             sync_task_health(task)
-            remove_fragment_if_unrestored(task)
-            sync_breach_meter_to_systems()
             check_win_loss()
             result_message = f"FALSE_ALERT forced {task['system_name']} into CRITICAL at {task['health']}%."
 
@@ -1492,10 +1182,8 @@ async def handle_message(websocket, player_id, message):
             attack_bonus = player.get("attack_bonus", 0)
             malware_damage = MALWARE_DAMAGE + attack_bonus
             task["health"] -= malware_damage
-            task["sabotaged"] = True
+            task["compromised"] = True
             sync_task_health(task)
-            remove_fragment_if_unrestored(task)
-            sync_breach_meter_to_systems()
             check_win_loss()
             player["attack_bonus"] = 0
             result_message = (
@@ -1513,58 +1201,6 @@ async def handle_message(websocket, player_id, message):
                 "message": result_message,
             },
         )
-
-    elif message_type == "sabotage_task":
-        await send_error(websocket, "Use MALWARE_INJECTION from attacker abilities.")
-
-    elif message_type == "call_meeting":
-        await send_error(websocket, "Meetings are disabled in this build.")
-
-    elif message_type == "meeting_vote":
-        await send_error(websocket, "Meetings are disabled in this build.")
-
-    elif message_type == "revive":
-        if (
-            game_status != "playing"
-            or player.get("life_state") != "alive"
-            or player.get("social_role") != "crewmate"
-            or not player.get("has_revive_beacon")
-        ):
-            return
-        target = players.get(message.get("target_id")) or nearest_ghost(player)
-        if (
-            not target
-            or target.get("social_role") != "crewmate"
-            or target.get("life_state") not in ("ghost", "angel", "ghost_crewmate")
-            or distance(player, target) > REVIVE_RANGE
-        ):
-            await send_error(websocket, "No eliminated defender in revive range.")
-            return
-        target["life_state"] = "alive"
-        target["alive"] = True
-        target["social_role"] = "crewmate"
-        player["has_revive_beacon"] = False
-        recovery_task["holder"] = None
-        recovery_task["next_spawn_at"] = now() + RECOVERY_INTERVAL_SECONDS
-        bodies.pop(target["id"], None)
-        await send(websocket, {"type": "ability_result", "ability": "REVIVE_BEACON", "message": f"{target['name']} revived."})
-
-    elif message_type == "angel_hint":
-        if player.get("life_state") not in ("ghost", "angel"):
-            return
-        nearby = [
-            terminal_id
-            for terminal_id in NORMAL_TERMINALS
-            if terminal_id in tasks
-            and not tasks[terminal_id]["completed"]
-            and point_distance(player, TERMINALS[terminal_id]) <= ANGEL_HINT_RANGE
-        ]
-        if not nearby:
-            await send_error(websocket, "No active system nearby for an angel hint.")
-            return
-        terminal_id = nearby[0]
-        challenge = get_challenge(terminal_id, tasks[terminal_id]["difficulty"])
-        await send(websocket, {"type": "hint", "message": f"{TERMINALS[terminal_id]['label']}: {challenge['hint']}"})
 
     elif message_type == "reset_game":
         reset_state()
@@ -1590,8 +1226,6 @@ async def connection_handler(websocket):
         "ready": False,
         "joined": False,
         "difficulty_vote": "",
-        "has_revive_beacon": False,
-        "last_sabotage_at": 0,
         "attack_points": 0,
         "attack_bonus": 0,
         "ability_cooldowns": {},
@@ -1627,9 +1261,6 @@ async def broadcast_loop():
     while True:
         result = None
         start_game_after_vote_results()
-        spawn_recovery_task_if_needed()
-        if game_status == "meeting" and meeting and now() >= meeting["ends_at"]:
-            finish_meeting()
         check_win_loss()
         if game_status in ("win", "loss") and game_result:
             result = game_result

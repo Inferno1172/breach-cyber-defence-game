@@ -75,8 +75,8 @@ Flow:
 - Player-chosen specialties: Python Engineer, Cryptographer, Network Analyst.
   Each specialty can be selected by only one player per lobby.
 - Server-assigned social roles: Defender or Attacker
-- Modular MCQ repair challenges with categories, difficulty, options, answers,
-  explanations, hints, and learning notes
+- Modular repair/attack challenges with categories, difficulty, optional MCQ
+  choices, short-answer prompts, answers, explanations, hints, and learning notes
 - Questions are generated fresh per opened task. With `OPENAI_API_KEY`, the
   server asks the model for adaptive questions based on recent misses; without
   a key, it uses local randomized variants.
@@ -107,13 +107,22 @@ Flow:
 - In-game Guide explains the current lab status, core loop, and attacker
   abilities
 
-Compatibility note: the internal JSON protocol still uses legacy values such
-as `crewmate`, `impostor`, `crewmate_win`, and `impostor_win`. These wire values
-are intentionally unchanged for networking compatibility.
+Compatibility note: the internal JSON protocol values for team assignment and
+results are centralized in `protocol.py`. Keep server and client constants in
+sync when changing those wire values.
+
+## Code Structure
+
+- `server.py`: authoritative multiplayer state, validation, and websocket loop
+- `client.py`: Pygame rendering, input, local animation, and network bridge
+- `challenges.py`: challenge content, local generation, answer matching, and AI fallback shape
+- `game_rules.py`: pure infrastructure health, scoring, and bonus helpers
+- `protocol.py`: shared role/result wire constants and display labels
+- `config.py`: map geometry, tuning constants, systems, specialties, and server settings
 
 ## Attacker Abilities
 
-- BLACKOUT costs 1 Attack Point and darkens one defender screen for 5 seconds.
+- BLACKOUT costs 1 Attack Point and freezes/darkens one defender screen for 10 seconds.
 - FALSE_ALERT costs 2 Attack Points and forces a healthy system into critical health.
 - MALWARE_INJECTION costs 3 Attack Points and reduces a chosen system by 15 health.
 

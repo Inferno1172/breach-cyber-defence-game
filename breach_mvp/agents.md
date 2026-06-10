@@ -17,7 +17,7 @@ The server validates movement, tasks, system health, abilities, cooldowns, and g
 Clients send requests and render public state.
 The default server port is `8765`.
 The local test target is three players.
-The main files are `client.py`, `server.py`, `config.py`, and `challenges.py`.
+The main files are `client.py`, `server.py`, `config.py`, `challenges.py`, `game_rules.py`, and `protocol.py`.
 `README.md` is the public setup and controls reference.
 
 ## Game Design Pillars
@@ -58,7 +58,7 @@ Python Engineer maps to the Data Center.
 Cryptographer maps to the Network Core.
 Network Analyst maps to the Power Grid.
 Visible roles are Defender and Attacker.
-Wire roles remain legacy `crewmate` and `impostor` for compatibility.
+Wire role values are isolated in `protocol.py` for networking compatibility.
 Life state stays internal and should not be shown under player names.
 Do not confuse `role`, `specialty`, `social_role`, and `life_state`.
 Specialty controls bonus text, matching challenge bonuses, and player color.
@@ -141,7 +141,7 @@ The server broadcasts player `activity = "fixing"` after valid interactions.
 All clients show fix animation for players whose public activity is `fixing`.
 The client may optimistically start local fixing while waiting for server state.
 The client sends `cancel_interaction` when closing the popup locally.
-The server clears activity on submit answer, submit flag, cancel interaction, or reset.
+The server clears activity on submit answer, cancel interaction, or reset.
 Do not regress idle and run animation behavior when changing fix behavior.
 Do not load or scale images inside the hot render loop.
 Use stable sprite anchors such as `midbottom`.
@@ -160,7 +160,7 @@ Retest movement if terminal size, padding, or map bounds change.
 `challenges.py` is the source for challenge metadata.
 Each normal terminal has easy, medium, and hard challenge variants.
 Challenge records include title, category, prompt, options, answers, explanation, hint, and relevance.
-`get_challenge()` normalizes challenge shape for server use.
+`get_challenge()` normalizes static challenge shape for metadata checks and future content.
 `answer_matches()` is the comparison path for answers.
 MCQ numeric keys map to answer letters; empty options mean typed short answers.
 Role bonus text depends on player specialty matching challenge role.
@@ -188,26 +188,24 @@ Tied votes are resolved randomly by the server.
 Standard tasks start at selected difficulty.
 Each infrastructure system starts with server-owned health.
 System health drives `global_progress` and the timed score summary.
-Do not use flag collection, Core Server, or core unlock as the current demo win condition.
+Do not use removed flag collection, Core Server, or core unlock mechanics as the current demo win condition.
 Keep public state limited to intended shared information.
 
 ## Attacker Ability System
 Attackers press E at systems to complete attack challenges.
 Attack challenge success awards Attack Points.
 Attack Points are spent from the X ability menu.
-BLACKOUT costs 1 point and darkens a defender screen.
+BLACKOUT costs 1 point and freezes/darkens a defender screen for 10 seconds.
 FALSE_ALERT costs 2 points and forces a healthy system to critical health.
 MALWARE_INJECTION costs 3 points and damages a chosen system.
 Matching attacker specialty bonuses bank extra malware damage.
 Do not allow attacker abilities outside active playing state.
 Server validation must reject invalid targets, missing points, and cooldown violations.
 
-## Dormant Legacy Systems
-Some legacy server handlers remain for compatibility and low-risk refactoring.
-Direct defender elimination is disabled and rejected server-side.
-Recovery beacons, body markers, meetings, hints, and final-flag flow are not exposed by the demo client.
-Do not re-add K, V, H, Tab, body markers, meetings, or recovery prompts unless the demo scope changes.
-Prefer hiding legacy systems over deleting large server sections during hackathon stabilization.
+## Removed Systems
+Direct defender elimination, recovery beacons, body markers, meetings, angel hints, final-flag flow, pressure pads, and the Core Server are removed from the current demo implementation.
+Do not re-add K, V, H, Tab, body markers, meetings, revive prompts, or final-flag prompts unless the demo scope changes.
+If one of these systems returns, treat it as a new feature and add server validation, client UI, guide copy, and tests together.
 
 ## Configuration Ownership
 `config.py` owns tuning constants and map geometry.
@@ -222,7 +220,6 @@ Keep server and client imports aligned with config changes.
 Important server-to-client messages include `state_update`, `task_opened`, `task_result`, `error`, and `game_over`.
 Important client-to-server messages include `join`, `select_role`, `ready`, `difficulty_vote`, `move`, and `interact`.
 Other active client-to-server messages include `submit_answer`, `use_ability`, `cancel_interaction`, and `reset_game`.
-Legacy handlers such as `submit_flag`, `kill`, `sabotage_task`, `revive`, `angel_hint`, `call_meeting`, and `meeting_vote` should stay hidden from the demo client.
 Keep protocol changes backward-consistent within the current client and server.
 If adding a message type, update both endpoint handling and UI feedback.
 If changing a payload shape, update render code and serialization together.

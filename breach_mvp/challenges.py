@@ -16,7 +16,6 @@ CHALLENGES = {
                 "answers": ["3", "c"],
                 "explanation": "len() returns the number of items in a sequence.",
                 "hint": "Count the items in the list.",
-                "fragment": "CTF{",
             },
             "medium": {
                 "id": "py_medium_loop",
@@ -28,7 +27,6 @@ CHALLENGES = {
                 "answers": ["6", "c"],
                 "explanation": "The loop adds 1 + 2 + 3, producing 6.",
                 "hint": "Track the running total after each loop.",
-                "fragment": "CTF{",
             },
             "hard": {
                 "id": "py_hard_nested",
@@ -40,7 +38,6 @@ CHALLENGES = {
                 "answers": ["15", "c"],
                 "explanation": "x is 3, y becomes 5, and 5 * 3 is 15.",
                 "hint": "Substitute x first, then evaluate the lambda.",
-                "fragment": "CTF{",
             },
         },
     },
@@ -63,7 +60,6 @@ CHALLENGES = {
                 "answers": ["nc example.com 31337", "a"],
                 "explanation": "netcat is commonly used to connect to TCP challenge services.",
                 "hint": "The short command is often called nc.",
-                "fragment": "PYTH",
             },
             "medium": {
                 "id": "pwn_medium_recv",
@@ -75,7 +71,6 @@ CHALLENGES = {
                 "answers": ["recvuntil()", "a"],
                 "explanation": "recvuntil() reads from the target until the chosen delimiter.",
                 "hint": "The method name says it receives until something.",
-                "fragment": "PYTH",
             },
             "hard": {
                 "id": "pwn_hard_pack",
@@ -87,7 +82,6 @@ CHALLENGES = {
                 "answers": ["p64()", "b"],
                 "explanation": "p64() packs a value into 64-bit little-endian bytes.",
                 "hint": "The helper name includes the target bit width.",
-                "fragment": "PYTH",
             },
         },
     },
@@ -105,7 +99,6 @@ CHALLENGES = {
                 "answers": ["success", "b"],
                 "explanation": "A main() return value of 0 conventionally indicates success.",
                 "hint": "Think of process exit codes.",
-                "fragment": "0N_RULES}",
             },
             "medium": {
                 "id": "rev_medium_branch",
@@ -117,7 +110,6 @@ CHALLENGES = {
                 "answers": ["open", "b"],
                 "explanation": "strcmp returns 0 when strings are equal.",
                 "hint": "In C, strcmp equality is represented by zero.",
-                "fragment": "0N_RULES}",
             },
             "hard": {
                 "id": "rev_hard_trace",
@@ -129,7 +121,6 @@ CHALLENGES = {
                 "answers": ["0x3a", "c"],
                 "explanation": "x must equal 0x10 ^ 0x2a, which is 0x3a.",
                 "hint": "XOR both sides by 0x2a.",
-                "fragment": "0N_RULES}",
             },
         },
     },
@@ -393,20 +384,6 @@ TERMINOLOGY_CHALLENGES = {
     },
 }
 
-RECOVERY_CHALLENGE = {
-    "id": "recovery_forensics",
-    "title": "Recovery Beacon Trace",
-    "category": "Forensics",
-    "difficulty": "medium",
-    "prompt": "Which artifact is most useful for finding a deleted file's name?",
-    "options": ["Recycle Bin metadata", "Monitor brightness", "Keyboard layout", "Mouse DPI"],
-    "answers": ["recycle bin metadata", "a"],
-    "explanation": "Forensics often uses filesystem and recycle-bin metadata to recover deleted-file clues.",
-    "hint": "Look for metadata left by the operating system.",
-    "fragment": None,
-}
-
-
 def relevance_for(challenge_role, category):
     if challenge_role == "Python Engineer":
         return "Programming fluency helps defenders inspect automation, logs, and repair scripts during real incidents."
@@ -414,8 +391,6 @@ def relevance_for(challenge_role, category):
         return "Pwn fundamentals help teams understand how network services fail and how mitigations stop binary exploitation."
     if challenge_role == "Network Analyst":
         return "Reverse-engineering logic helps analysts understand suspicious binaries and recover trusted system behavior."
-    if category == "Forensics":
-        return "Forensics artifacts help responders recover evidence, trace user actions, and restore operations after compromise."
     return "This skill supports practical cybersecurity investigation and system recovery."
 
 
@@ -436,7 +411,6 @@ def get_challenge(terminal_id, difficulty):
         "explanation": details["explanation"],
         "relevance": relevance_for(challenge["role"], details["category"]),
         "hint": details["hint"],
-        "fragment": details["fragment"],
     }
 
 
@@ -909,40 +883,11 @@ def make_local_challenge(terminal_id, difficulty, profile=None, action="repair",
         "explanation": details["explanation"],
         "relevance": details.get("relevance") or relevance_for(topic["role"], topic["category"]),
         "hint": details["hint"],
-        "fragment": get_challenge(terminal_id, difficulty)["fragment"],
         "concept": details["concept"],
         "source": "local",
     }
 
 
-def next_difficulty(difficulty):
-    order = ("easy", "medium", "hard")
-    index = order.index(difficulty)
-    return order[min(index + 1, len(order) - 1)]
-
-
 def answer_matches(challenge, answer):
     normalized = str(answer).strip().casefold()
     return normalized in {str(value).strip().casefold() for value in challenge["answers"]}
-
-
-def generate_handbook():
-    sections = {}
-    for challenge in CHALLENGES.values():
-        for details in challenge["difficulties"].values():
-            category = details["category"]
-            sections.setdefault(category, []).append(
-                {
-                    "title": details["title"],
-                    "difficulty": details["difficulty"],
-                    "explanation": details["explanation"],
-                }
-            )
-    sections.setdefault("Forensics", []).append(
-        {
-            "title": RECOVERY_CHALLENGE["title"],
-            "difficulty": RECOVERY_CHALLENGE["difficulty"],
-            "explanation": RECOVERY_CHALLENGE["explanation"],
-        }
-    )
-    return sections
