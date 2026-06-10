@@ -62,7 +62,7 @@ LAB_AMBIENT_PROPS = (
 TITLE_FONT_CANDIDATES = ("bahnschrift", "segoeuisemibold", "segoeui", "arial")
 UI_FONT_CANDIDATES = ("bahnschrift", "segoeui", "arial", "calibri")
 GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
-REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 135, WINDOW_HEIGHT - 76, 270, 40)
+REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 150, 330, 300, 46)
 REPORT_BOX_RECT = pygame.Rect(55, 55, WINDOW_WIDTH - 110, WINDOW_HEIGHT - 115)
 REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
 REPORT_PREV_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 185, WINDOW_HEIGHT - 78, 145, 38)
@@ -838,14 +838,6 @@ def main():
     role_reveal = None
     role_reveal_seen = False
     wrong_answer_effect = None
-    insights_scroll = 0
-    insights_scroll_max = 0
-    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_dragging = False
-    insights_scroll_drag_offset = 0
     report_open = False
     report_page = 0
     notice = f"Connecting to {uri}..."
@@ -860,18 +852,6 @@ def main():
         now = time.monotonic()
         dt = min(0.05, now - last_frame_time)
         last_frame_time = now
-        if state.get("status") in ("win", "loss") and insights_scroll_max > 0:
-            held_keys = pygame.key.get_pressed()
-            held_direction = 0
-            if held_keys[pygame.K_DOWN] or held_keys[pygame.K_s] or held_keys[pygame.K_j] or held_keys[pygame.K_SPACE]:
-                held_direction += 1
-            if held_keys[pygame.K_UP] or held_keys[pygame.K_w] or held_keys[pygame.K_k]:
-                held_direction -= 1
-            if held_direction:
-                insights_scroll = max(
-                    0,
-                    min(insights_scroll_max, insights_scroll + int(480 * dt * held_direction)),
-                )
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
@@ -882,23 +862,6 @@ def main():
                     pygame.K_ESCAPE,
                 ):
                     role_reveal["started_at"] = now - ROLE_REVEAL_SECONDS
-            elif event.type == pygame.MOUSEWHEEL and state.get("status") in ("win", "loss"):
-                insights_scroll = max(0, min(insights_scroll_max, insights_scroll - event.y * 160))
-            elif event.type == pygame.MOUSEBUTTONDOWN and state.get("status") in ("win", "loss") and event.button in (4, 5):
-                direction = -1 if event.button == 4 else 1
-                insights_scroll = max(0, min(insights_scroll_max, insights_scroll + direction * 160))
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                insights_scroll_dragging = False
-            elif event.type == pygame.MOUSEMOTION and insights_scroll_dragging:
-                track_range = insights_scroll_track_rect.height - insights_scroll_thumb_rect.height
-                if track_range > 0 and insights_scroll_max > 0:
-                    thumb_y = event.pos[1] - insights_scroll_drag_offset
-                    thumb_y = max(
-                        insights_scroll_track_rect.y,
-                        min(insights_scroll_track_rect.bottom - insights_scroll_thumb_rect.height, thumb_y),
-                    )
-                    ratio = (thumb_y - insights_scroll_track_rect.y) / track_range
-                    insights_scroll = int(ratio * insights_scroll_max)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if state.get("status") in ("win", "loss") and report_open:
                     total_pages = report_page_count(state)
@@ -913,26 +876,6 @@ def main():
                     report_open = True
                     report_page = 0
                     continue
-                if state.get("status") in ("win", "loss"):
-                    if insights_scroll_up_rect.collidepoint(event.pos):
-                        insights_scroll = 0
-                        continue
-                    if insights_scroll_down_rect.collidepoint(event.pos):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 260)
-                        continue
-                    if insights_scroll_track_rect.collidepoint(event.pos) and insights_scroll_max > 0:
-                        if insights_scroll_thumb_rect.collidepoint(event.pos):
-                            insights_scroll_dragging = True
-                            insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
-                        elif event.pos[1] < insights_scroll_thumb_rect.y:
-                            insights_scroll = max(0, insights_scroll - 180)
-                        else:
-                            insights_scroll = min(insights_scroll_max, insights_scroll + 180)
-                        continue
-                    if insights_scroll_thumb_rect.collidepoint(event.pos):
-                        insights_scroll_dragging = True
-                        insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
-                        continue
                 if pending_task:
                     continue
                 if GUIDE_BUTTON_RECT.collidepoint(event.pos):
@@ -955,8 +898,6 @@ def main():
                         selected_role = ""
                         report_open = False
                         report_page = 0
-                        insights_scroll = 0
-                        insights_scroll_dragging = False
                         set_player_fixing(player_visuals, player_id, False, now)
                         popup = None
                         result_popup = None
@@ -985,37 +926,10 @@ def main():
                     selected_role = ""
                     report_open = False
                     report_page = 0
-                    insights_scroll = 0
-                    insights_scroll_dragging = False
                     set_player_fixing(player_visuals, player_id, False, now)
                     popup = None
                     result_popup = None
                     pending_task = None
-                elif state["status"] in ("win", "loss") and event.key in (
-                    pygame.K_UP,
-                    pygame.K_DOWN,
-                    pygame.K_PAGEUP,
-                    pygame.K_PAGEDOWN,
-                    pygame.K_HOME,
-                    pygame.K_END,
-                    pygame.K_w,
-                    pygame.K_s,
-                    pygame.K_k,
-                    pygame.K_j,
-                    pygame.K_SPACE,
-                ):
-                    if event.key in (pygame.K_UP, pygame.K_w, pygame.K_k):
-                        insights_scroll = max(0, insights_scroll - 70)
-                    elif event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_j):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 70)
-                    elif event.key == pygame.K_PAGEUP:
-                        insights_scroll = max(0, insights_scroll - 190)
-                    elif event.key in (pygame.K_PAGEDOWN, pygame.K_SPACE):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 190)
-                    elif event.key == pygame.K_HOME:
-                        insights_scroll = 0
-                    elif event.key == pygame.K_END:
-                        insights_scroll = insights_scroll_max
                 elif result_popup:
                     if event.key in (pygame.K_RETURN, pygame.K_ESCAPE):
                         result_popup = None
@@ -1248,19 +1162,20 @@ def main():
                 pending_task = None
                 set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "game_over":
+                was_game_over = state.get("status") in ("win", "loss")
+                previous_result = state.get("result")
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
-                report_open = False
-                report_page = 0
-                insights_scroll = 0
+                if not was_game_over or previous_result != message["result"]:
+                    report_open = False
+                    report_page = 0
                 set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
                 result_popup = None
                 pending_task = None
                 role_reveal = None
                 wrong_answer_effect = None
-                insights_scroll_dragging = False
 
         reveal_active = bool(role_reveal and now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS)
         if (
@@ -1960,124 +1875,15 @@ def main():
                     215,
                     center=True,
                 )
-                insights = state.get("learning_insights", {})
-                own_insight = insights.get("self") or {}
-                player_insights = insights.get("players", [])
-                panel = pygame.Rect(55, 245, 890, 405)
-                pygame.draw.rect(screen, PANEL, panel, border_radius=8)
-                pygame.draw.rect(screen, (80, 120, 175), panel, 2, 8)
-                draw_text(screen, font, "Player Insights", YELLOW, panel.x + 24, panel.y + 16)
-                draw_text(screen, small_font, "Mouse wheel, hold Down/S/Space, or click MORE", MUTED, panel.right - 410, panel.y + 20)
-                mistakes = own_insight.get("mistakes", [])
-                scroll_rect = pygame.Rect(panel.x + 24, panel.y + 50, panel.width - 48, panel.height - 90)
-                report_lines = []
-                insight_line_height = small_font.get_linesize() + 5
-
-                def add_report_line(text, color=TEXT, indent=0, gap=0):
-                    if text:
-                        width = scroll_rect.width - 34 - indent
-                        for line in wrapped_lines(small_font, text, width):
-                            report_lines.append((line, color, indent, insight_line_height))
-                    if gap:
-                        report_lines.append(("", color, indent, gap))
-
-                add_report_line("Summary Statistics", YELLOW, gap=8)
-                if own_insight.get("attempts", 0):
-                    accuracy = own_insight.get("accuracy", 0)
-                    add_report_line(
-                        f"You: {own_insight.get('correct', 0)}/{own_insight.get('attempts', 0)} correct ({accuracy}%)"
-                    )
-                    add_report_line(
-                        "Strong: "
-                        + format_insight_list(
-                            own_insight.get("strengths", [])[:1],
-                            "not enough correct answers yet",
-                        ),
-                        GREEN,
-                    )
-                    add_report_line(
-                        "Review: "
-                        + format_insight_list(
-                            own_insight.get("weaknesses", [])[:1],
-                            "no weak topic found",
-                        ),
-                        ORANGE,
-                        gap=10,
-                    )
-                else:
-                    add_report_line("No challenge attempts recorded this round.", MUTED, gap=10)
-
-                add_report_line("Missed Questions", YELLOW, gap=6)
-                if mistakes:
-                    for index, mistake in enumerate(mistakes, start=1):
-                        add_report_line(
-                            f"{index}. {mistake.get('topic', 'Topic')} | {mistake.get('system', 'Lab')}",
-                            YELLOW,
-                        )
-                        add_report_line(f"Question: {mistake.get('question', '')}", TEXT, indent=14)
-                        add_report_line(
-                            f"Your answer: {mistake.get('your_answer', '(blank)')}",
-                            ORANGE,
-                            indent=14,
-                        )
-                        add_report_line(
-                            f"Correct answer: {mistake.get('correct_answer', '')}",
-                            GREEN,
-                            indent=14,
-                            gap=10,
-                        )
-                else:
-                    add_report_line("No wrong answers to review yet.", MUTED)
-                add_report_line("", gap=8)
-                add_report_line("Team Snapshot", YELLOW, gap=4)
-                for insight in player_insights[:5]:
-                    name = insight.get("name", "Player")[:18]
-                    attempts = insight.get("attempts", 0)
-                    accuracy = insight.get("accuracy", 0)
-                    line = f"{name}: {accuracy}% over {attempts} Qs" if attempts else f"{name}: no attempts"
-                    add_report_line(line, TEXT if attempts else MUTED)
-
-                content_height = sum(height for _, _, _, height in report_lines) + 32
-                max_scroll = max(0, content_height - scroll_rect.height)
-                insights_scroll = min(insights_scroll, max_scroll)
-
-                pygame.draw.rect(screen, (11, 16, 26), scroll_rect, border_radius=5)
-                old_clip = screen.get_clip()
-                screen.set_clip(scroll_rect)
-                draw_y = scroll_rect.y + 8 - insights_scroll
-                for text, color, indent, line_height in report_lines:
-                    if text and scroll_rect.y - 22 <= draw_y <= scroll_rect.bottom:
-                        draw_text(screen, small_font, text, color, scroll_rect.x + 12 + indent, draw_y)
-                    draw_y += line_height
-                screen.set_clip(old_clip)
-
-                if max_scroll > 0:
-                    track = pygame.Rect(scroll_rect.right - 10, scroll_rect.y + 6, 4, scroll_rect.height - 12)
-                    thumb_height = max(18, int(track.height * scroll_rect.height / content_height))
-                    thumb_y = track.y + int((track.height - thumb_height) * (insights_scroll / max_scroll))
-                    pygame.draw.rect(screen, (42, 56, 78), track, border_radius=2)
-                    thumb = pygame.Rect(track.x - 3, thumb_y, 10, thumb_height)
-                    pygame.draw.rect(screen, YELLOW, thumb, border_radius=3)
-                    insights_scroll_track_rect = track.inflate(16, 4)
-                    insights_scroll_thumb_rect = thumb.inflate(10, 4)
-                    insights_scroll_max = max_scroll
-                    top_button = pygame.Rect(panel.right - 208, panel.bottom - 35, 92, 28)
-                    more_button = pygame.Rect(panel.right - 106, panel.bottom - 35, 92, 28)
-                    insights_scroll_up_rect = top_button.inflate(16, 16)
-                    insights_scroll_down_rect = more_button.inflate(16, 16)
-                    pygame.draw.rect(screen, (13, 20, 32), top_button, border_radius=4)
-                    pygame.draw.rect(screen, (80, 120, 175), top_button, 1, 4)
-                    pygame.draw.rect(screen, (13, 20, 32), more_button, border_radius=4)
-                    pygame.draw.rect(screen, YELLOW, more_button, 1, 4)
-                    draw_text(screen, small_font, "TOP", MUTED, top_button.centerx, top_button.centery, center=True)
-                    draw_text(screen, small_font, "MORE", YELLOW, more_button.centerx, more_button.centery, center=True)
-                    draw_text(screen, small_font, "Hold S/Down/Space or click MORE", MUTED, panel.x + 24, panel.bottom - 30)
-                else:
-                    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_max = 0
+                draw_text(
+                    screen,
+                    font,
+                    "Open the full report for player insights, missed questions, and team performance.",
+                    TEXT,
+                    WINDOW_WIDTH // 2,
+                    292,
+                    center=True,
+                )
                 pygame.draw.rect(screen, (13, 20, 32), REPORT_BUTTON_RECT, border_radius=6)
                 pygame.draw.rect(screen, YELLOW, REPORT_BUTTON_RECT, 2, 6)
                 draw_text(
@@ -2095,7 +1901,7 @@ def main():
                     "Press R to reset the shared lab",
                     MUTED,
                     WINDOW_WIDTH // 2,
-                    684,
+                    402,
                     center=True,
                 )
 
