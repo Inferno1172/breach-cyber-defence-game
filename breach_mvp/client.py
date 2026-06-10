@@ -34,12 +34,18 @@ GREEN = (65, 220, 130)
 RED = (245, 90, 90)
 YELLOW = (245, 205, 80)
 ORANGE = (255, 165, 80)
+CURRENT_PLAYER_LABEL = (95, 230, 255)
 CARET_BLINK_SECONDS = 0.45
 SPRITE_HEIGHT = 72
 TERMINAL_SPRITE_HEIGHT = 136
 ROLE_REVEAL_SECONDS = 3.2
 ROLE_REVEAL_BLACK_SECONDS = 1.0
 ROLE_REVEAL_FADE_SECONDS = 0.45
+ROLE_REVEAL_GLITCH_SECONDS = 1.35
+ROLE_REVEAL_BLACK_HOLD_SECONDS = 1.5
+ROLE_REVEAL_SPOTLIGHT_SECONDS = 1.2
+GAME_OVER_ANIMATION_SECONDS = 6.0
+GAME_OVER_TRANSITION_SECONDS = 0.75
 WRONG_ANSWER_EFFECT_SECONDS = 0.55
 WRONG_ANSWER_SHAKE_PIXELS = 10
 IDLE_ANIMATION_FPS = 7
@@ -69,6 +75,11 @@ GUIDE_TABS = (
     ("attacker", "Attacker"),
     ("controls", "Controls"),
 )
+REPORT_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 150, 330, 300, 46)
+REPORT_BOX_RECT = pygame.Rect(55, 55, WINDOW_WIDTH - 110, WINDOW_HEIGHT - 115)
+REPORT_CLOSE_RECT = pygame.Rect(WINDOW_WIDTH - 178, 78, 96, 34)
+REPORT_PREV_RECT = pygame.Rect(WINDOW_WIDTH // 2 - 185, WINDOW_HEIGHT - 78, 145, 38)
+REPORT_NEXT_RECT = pygame.Rect(WINDOW_WIDTH // 2 + 40, WINDOW_HEIGHT - 78, 145, 38)
 ATTACKER_ABILITY_ROWS = (
     ("BLACKOUT", 1, "Darken nearest defender screen"),
     ("FALSE_ALERT", 2, "Force a healthy system critical"),
@@ -192,6 +203,150 @@ def format_insight_list(rows, fallback):
     if not rows:
         return fallback
     return ", ".join(format_insight_topic(row) for row in rows[:2])
+
+
+def report_page_count(state):
+    insights = state.get("learning_insights", {})
+    own_insight = insights.get("self") or {}
+    mistakes = own_insight.get("mistakes", [])
+    return 1 + max(1, len(mistakes))
+
+
+def draw_wrapped_block(surface, font, text, color, x, y, max_width, line_height=22):
+    for line in wrapped_lines(font, str(text or ""), max_width):
+        draw_text(surface, font, line, color, x, y)
+        y += line_height
+    return y
+
+
+def draw_full_report(surface, title_font, font, small_font, state, page):
+    insights = state.get("learning_insights", {})
+    own_insight = insights.get("self") or {}
+    player_insights = insights.get("players", [])
+    mistakes = own_insight.get("mistakes", [])
+    total_pages = report_page_count(state)
+    page = max(0, min(page, total_pages - 1))
+
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((2, 5, 12, 238))
+    surface.blit(overlay, (0, 0))
+    pygame.draw.rect(surface, PANEL, REPORT_BOX_RECT, border_radius=8)
+    pygame.draw.rect(surface, (80, 120, 175), REPORT_BOX_RECT, 3, 8)
+    draw_text(surface, title_font, "Round Report", TEXT, WINDOW_WIDTH // 2, 95, center=True)
+    draw_text(surface, small_font, f"Page {page + 1} / {total_pages}", MUTED, WINDOW_WIDTH // 2, 132, center=True)
+
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_CLOSE_RECT, border_radius=5)
+    pygame.draw.rect(surface, (80, 120, 175), REPORT_CLOSE_RECT, 1, 5)
+    draw_text(surface, small_font, "Close", TEXT, REPORT_CLOSE_RECT.centerx, REPORT_CLOSE_RECT.centery, center=True)
+
+    content_x = REPORT_BOX_RECT.x + 48
+    content_y = 160
+    content_w = REPORT_BOX_RECT.width - 96
+
+    if page == 0:
+        attempts = own_insight.get("attempts", 0)
+        correct = own_insight.get("correct", 0)
+        accuracy = own_insight.get("accuracy", 0)
+        draw_text(surface, font, "Summary Statistics", YELLOW, content_x, content_y)
+        content_y += 42
+        if attempts:
+            draw_text(surface, font, f"You: {correct}/{attempts} correct ({accuracy}%)", TEXT, content_x, content_y)
+            content_y += 34
+            content_y = draw_wrapped_block(
+                surface,
+                small_font,
+                "Strong: " + format_insight_list(own_insight.get("strengths", []), "not enough correct answers yet"),
+                GREEN,
+                content_x,
+                content_y,
+                content_w,
+            )
+            content_y = draw_wrapped_block(
+                surface,
+                small_font,
+                "Review: " + format_insight_list(own_insight.get("weaknesses", []), "no weak topic found"),
+                ORANGE,
+                content_x,
+                content_y + 8,
+                content_w,
+            )
+        else:
+            draw_text(surface, font, "No challenge attempts recorded this round.", MUTED, content_x, content_y)
+            content_y += 34
+
+        content_y += 28
+        draw_text(surface, font, "Team Snapshot", YELLOW, content_x, content_y)
+        content_y += 36
+        for insight in player_insights[:8]:
+            name = insight.get("name", "Player")[:18]
+            attempts = insight.get("attempts", 0)
+            accuracy = insight.get("accuracy", 0)
+            line = f"{name}: {accuracy}% over {attempts} questions" if attempts else f"{name}: no attempts"
+            draw_text(surface, small_font, line, TEXT if attempts else MUTED, content_x + 18, content_y)
+            content_y += 25
+    else:
+        draw_text(surface, font, "Missed Question Review", YELLOW, content_x, content_y)
+        content_y += 42
+        if not mistakes:
+            draw_text(surface, font, "No wrong answers to review.", GREEN, content_x, content_y)
+        else:
+            mistake = mistakes[page - 1]
+            draw_text(
+                surface,
+                font,
+                f"{page}. {mistake.get('topic', 'Topic')} | {mistake.get('system', 'Lab')}",
+                YELLOW,
+                content_x,
+                content_y,
+            )
+            content_y += 42
+            draw_text(surface, small_font, "Question", MUTED, content_x, content_y)
+            content_y = draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("question", ""),
+                TEXT,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+            content_y += 26
+            draw_text(surface, small_font, "Your answer", MUTED, content_x, content_y)
+            content_y = draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("your_answer", "(blank)"),
+                ORANGE,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+            content_y += 26
+            draw_text(surface, small_font, "Correct answer", MUTED, content_x, content_y)
+            draw_wrapped_block(
+                surface,
+                font,
+                mistake.get("correct_answer", ""),
+                GREEN,
+                content_x,
+                content_y + 25,
+                content_w,
+                line_height=28,
+            )
+
+    prev_enabled = page > 0
+    next_enabled = page < total_pages - 1
+    prev_color = TEXT if prev_enabled else MUTED
+    next_color = TEXT if next_enabled else MUTED
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_PREV_RECT, border_radius=5)
+    pygame.draw.rect(surface, (80, 120, 175) if prev_enabled else (42, 56, 78), REPORT_PREV_RECT, 2, 5)
+    draw_text(surface, small_font, "Previous", prev_color, REPORT_PREV_RECT.centerx, REPORT_PREV_RECT.centery, center=True)
+    pygame.draw.rect(surface, (13, 20, 32), REPORT_NEXT_RECT, border_radius=5)
+    pygame.draw.rect(surface, YELLOW if next_enabled else (42, 56, 78), REPORT_NEXT_RECT, 2, 5)
+    draw_text(surface, small_font, "Next", next_color, REPORT_NEXT_RECT.centerx, REPORT_NEXT_RECT.centery, center=True)
+    draw_text(surface, small_font, "Left/Right or A/D also change pages", MUTED, WINDOW_WIDTH // 2, WINDOW_HEIGHT - 28, center=True)
 
 
 def make_font(candidates, size, bold=False):
@@ -336,12 +491,16 @@ def draw_player(surface, sprites, small_font, player, visual, is_current, now):
         if is_current:
             pygame.draw.circle(surface, TEXT, position, PLAYER_RADIUS + 5, 3)
 
-    label = player["name"] + (" (YOU)" if is_current else "")
+    label = player["name"]
+    label_color = CURRENT_PLAYER_LABEL if is_current else TEXT
+    shadow = small_font.render(label, True, (3, 7, 12))
+    shadow_rect = shadow.get_rect(center=(position[0] + 1, position[1] - 53))
+    surface.blit(shadow, shadow_rect)
     draw_text(
         surface,
         small_font,
         label,
-        TEXT,
+        label_color,
         position[0],
         position[1] - 54,
         center=True,
@@ -422,8 +581,216 @@ def draw_action_strip(surface, small_font, me):
     draw_text(surface, small_font, action, ORANGE if is_attacker else YELLOW, strip.x + 285, strip.y + 8)
 
 
+class GlitchIntro:
+    def __init__(
+        self,
+        size,
+        duration=ROLE_REVEAL_GLITCH_SECONDS,
+        intensity=0.82,
+        slice_count=28,
+        jitter_strength=9,
+        noise_amount=0.32,
+        rgb_split=True,
+        label="SIGNAL LOADING",
+    ):
+        self.size = size
+        self.duration = duration
+        self.intensity = intensity
+        self.slice_count = slice_count
+        self.jitter_strength = jitter_strength
+        self.noise_amount = noise_amount
+        self.rgb_split = rgb_split
+        self.label = label
+        self.started_at = None
+        self._rng = random.Random()
+        self._last_plan_at = -1.0
+        self._slices = []
+        self._blocks = []
+
+    def start(self, now):
+        self.started_at = now
+        self._rng.seed(int(now * 1000))
+        self._last_plan_at = -1.0
+        self._slices = []
+        self._blocks = []
+
+    def is_finished(self, now):
+        return self.started_at is not None and now - self.started_at >= self.duration
+
+    def _progress(self, now):
+        if self.started_at is None:
+            return 0.0
+        return max(0.0, min(1.0, (now - self.started_at) / self.duration))
+
+    def _refresh_plan(self, progress, now):
+        if now - self._last_plan_at < 0.045:
+            return
+        self._last_plan_at = now
+        width, height = self.size
+        remaining = max(0.12, 1.0 - progress)
+        strength = self.intensity * (0.35 + remaining * 0.9)
+        count = max(8, int(self.slice_count * (0.55 + remaining)))
+        self._slices = []
+        y = 0
+        while y < height and len(self._slices) < count:
+            slice_h = self._rng.randint(4, max(9, int(34 * strength)))
+            if self._rng.random() < 0.35:
+                slice_h = self._rng.randint(2, 6)
+            max_shift = max(3, int(width * 0.065 * strength))
+            shift = self._rng.randint(-max_shift, max_shift)
+            visible = progress > 0.78 or self._rng.random() < 0.28 + progress * 0.8
+            self._slices.append((y, min(slice_h, height - y), shift, visible))
+            y += slice_h + self._rng.randint(0, max(2, int(12 * strength)))
+
+        block_count = int(7 + 20 * self.noise_amount * strength)
+        self._blocks = []
+        for _ in range(block_count):
+            block_w = self._rng.randint(10, max(18, int(85 * strength)))
+            block_h = self._rng.randint(4, max(8, int(28 * strength)))
+            x = self._rng.randint(0, max(0, width - block_w))
+            y = self._rng.randint(0, max(0, height - block_h))
+            shift = self._rng.randint(-max_shift, max_shift)
+            color = self._rng.choice(
+                (
+                    (0, 255, 235, self._rng.randint(55, 145)),
+                    (255, 35, 190, self._rng.randint(55, 145)),
+                    (245, 205, 80, self._rng.randint(40, 110)),
+                    (255, 255, 255, self._rng.randint(25, 80)),
+                )
+            )
+            self._blocks.append((x, y, block_w, block_h, shift, color))
+
+    def draw(self, target, source, now, font=None):
+        progress = self._progress(now)
+        self._refresh_plan(progress, now)
+        width, height = self.size
+        remaining = max(0.0, 1.0 - progress)
+        burst = 0.25 + remaining * self.intensity
+        shake = int(self.jitter_strength * burst)
+        base_dx = self._rng.randint(-shake, shake) if shake else 0
+        base_dy = self._rng.randint(-max(1, shake // 2), max(1, shake // 2)) if shake else 0
+
+        target.fill((0, 0, 0))
+        hidden_alpha = int(205 * max(0.0, 1.0 - progress * 1.45))
+        if progress > 0.74:
+            target.blit(source, (base_dx, base_dy))
+
+        for y, slice_h, shift, visible in self._slices:
+            if not visible:
+                continue
+            target.blit(source, (base_dx + shift, base_dy + y), pygame.Rect(0, y, width, slice_h))
+            if self.rgb_split and self._rng.random() < 0.7:
+                rgb_shift = max(2, abs(shift) // 2 + self._rng.randint(1, 7))
+                target.blit(source, (base_dx + shift - rgb_shift, base_dy + y), pygame.Rect(0, y, width, slice_h), special_flags=pygame.BLEND_ADD)
+                cyan = pygame.Surface((width, slice_h), pygame.SRCALPHA)
+                cyan.fill((0, 220, 255, int(32 + 65 * burst)))
+                target.blit(cyan, (base_dx + shift + rgb_shift, base_dy + y), special_flags=pygame.BLEND_RGBA_ADD)
+
+        for x, y, block_w, block_h, shift, color in self._blocks:
+            rect = pygame.Rect(x, y, block_w, block_h)
+            if self._rng.random() < 0.55:
+                target.blit(source, (x + shift, y), rect)
+            block = pygame.Surface((block_w, block_h), pygame.SRCALPHA)
+            block.fill(color)
+            target.blit(block, (x, y))
+
+        static = pygame.Surface((width, height), pygame.SRCALPHA)
+        line_alpha = int(18 + 55 * self.noise_amount * burst)
+        for y in range(self._rng.randint(0, 3), height, 4):
+            color = (255, 255, 255, line_alpha if y % 8 else line_alpha // 2)
+            pygame.draw.line(static, color, (0, y), (width, y), 1)
+        specks = int(95 * self.noise_amount * (0.35 + burst))
+        for _ in range(specks):
+            x = self._rng.randrange(width)
+            y = self._rng.randrange(height)
+            alpha = self._rng.randint(30, 105)
+            pygame.draw.rect(static, (255, 255, 255, alpha), (x, y, self._rng.randint(1, 3), 1))
+        target.blit(static, (0, 0))
+
+        if hidden_alpha > 0:
+            veil = pygame.Surface((width, height), pygame.SRCALPHA)
+            veil.fill((0, 0, 0, hidden_alpha))
+            target.blit(veil, (0, 0))
+
+        if font and self.label:
+            label = self.label
+            if self._rng.random() < 0.22:
+                label = "SIGNAL L0ADING"
+            rendered = font.render(label, True, (180, 245, 235))
+            rect = rendered.get_rect(center=(width // 2 + base_dx, height // 2 + 150 + base_dy))
+            target.blit(rendered, rect)
+            if self.rgb_split:
+                red = font.render(label, True, (255, 55, 95))
+                cyan = font.render(label, True, (40, 230, 255))
+                target.blit(red, rect.move(-4, 0))
+                target.blit(cyan, rect.move(4, 0), special_flags=pygame.BLEND_ADD)
+
+
+def role_reveal_total_seconds(reveal):
+    intro = reveal.get("glitch_intro") if reveal else None
+    intro_seconds = intro.duration if intro else 0.0
+    return (
+        intro_seconds
+        + ROLE_REVEAL_BLACK_HOLD_SECONDS
+        + ROLE_REVEAL_SPOTLIGHT_SECONDS
+        + ROLE_REVEAL_SECONDS
+    )
+
+
+def draw_spotlight_reveal(surface, source, progress, now):
+    progress = max(0.0, min(1.0, progress))
+    eased = 1.0 - (1.0 - progress) ** 3
+    max_radius = int(math.hypot(WINDOW_WIDTH, WINDOW_HEIGHT))
+    radius = int(28 + (max_radius - 28) * eased)
+    center = (
+        WINDOW_WIDTH // 2 + int(math.sin(now * 18.0) * 8 * (1.0 - progress)),
+        WINDOW_HEIGHT // 2 + int(math.cos(now * 15.0) * 6 * (1.0 - progress)),
+    )
+
+    surface.blit(source, (0, 0))
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((0, 0, 0, 255))
+    pygame.draw.circle(overlay, (0, 0, 0, 0), center, radius)
+    surface.blit(overlay, (0, 0))
+
+    ring_alpha = int(170 * (1.0 - progress))
+    if ring_alpha > 0:
+        ring = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+        pygame.draw.circle(ring, (95, 230, 255, ring_alpha), center, radius, 3)
+        pygame.draw.circle(
+            ring,
+            (255, 35, 190, ring_alpha // 2),
+            (center[0] - 4, center[1]),
+            radius + 4,
+            1,
+        )
+        surface.blit(ring, (0, 0))
+
+
 def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
-    elapsed = max(0.0, now - reveal["started_at"])
+    intro = reveal.get("glitch_intro")
+    if intro and not intro.is_finished(now):
+        intro.draw(surface, surface.copy(), now, small_font)
+        return
+
+    intro_seconds = intro.duration if intro else 0.0
+    transition_elapsed = max(0.0, now - reveal["started_at"] - intro_seconds)
+    source = surface.copy()
+    if transition_elapsed < ROLE_REVEAL_BLACK_HOLD_SECONDS:
+        surface.fill((0, 0, 0))
+        return
+
+    spotlight_elapsed = transition_elapsed - ROLE_REVEAL_BLACK_HOLD_SECONDS
+    if spotlight_elapsed < ROLE_REVEAL_SPOTLIGHT_SECONDS:
+        draw_spotlight_reveal(
+            surface,
+            source,
+            spotlight_elapsed / ROLE_REVEAL_SPOTLIGHT_SECONDS,
+            now,
+        )
+        return
+
+    elapsed = max(0.0, spotlight_elapsed - ROLE_REVEAL_SPOTLIGHT_SECONDS)
     role = reveal["role"]
     specialty = reveal.get("specialty") or "Specialist"
     is_attacker = role == "impostor"
@@ -435,18 +802,25 @@ def draw_role_reveal(surface, title_font, font, small_font, reveal, now):
         else "Repair systems and recover the most infrastructure before time expires."
     )
     tip = "Press X for abilities after earning points." if is_attacker else "Press E near highlighted systems to repair."
-    if elapsed < ROLE_REVEAL_BLACK_SECONDS:
+    if intro:
+        black_alpha = max(
+            185,
+            220 - int(35 * min(1.0, elapsed / ROLE_REVEAL_FADE_SECONDS)),
+        )
+        card_progress = max(0.0, min(1.0, elapsed / ROLE_REVEAL_FADE_SECONDS))
+    elif elapsed < ROLE_REVEAL_BLACK_SECONDS:
         black_alpha = 255
+        card_progress = 0.0
     else:
         fade_elapsed = elapsed - ROLE_REVEAL_BLACK_SECONDS
         black_alpha = max(
             185,
             255 - int(70 * min(1.0, fade_elapsed / ROLE_REVEAL_FADE_SECONDS)),
         )
-    card_progress = max(
-        0.0,
-        min(1.0, (elapsed - ROLE_REVEAL_BLACK_SECONDS) / ROLE_REVEAL_FADE_SECONDS),
-    )
+        card_progress = max(
+            0.0,
+            min(1.0, (elapsed - ROLE_REVEAL_BLACK_SECONDS) / ROLE_REVEAL_FADE_SECONDS),
+        )
 
     overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
     overlay.fill((2, 5, 12, black_alpha))
@@ -889,6 +1263,186 @@ def draw_lab_guide(surface, title_font, font, small_font, state, active_tab):
         draw_guide_attacker(surface, font, small_font, content_rect)
     else:
         draw_guide_overview(surface, font, small_font, state, content_rect)
+def local_player_won(result, player):
+    social_role = player.get("social_role", "")
+    if result == "crewmate_win":
+        return social_role != "impostor"
+    if result == "impostor_win":
+        return social_role == "impostor"
+    return False
+
+
+def game_over_title(result, ended_by_timer):
+    if result == "crewmate_win":
+        return "DEFENDERS HELD THE LAB" if ended_by_timer else "DEFENDERS RESTORED THE LAB"
+    if ended_by_timer:
+        return "ATTACKERS OVERRAN THE LAB"
+    return "ATTACKERS CRASHED THE LAB"
+
+
+class EndScreenAnimation:
+    def __init__(
+        self,
+        size,
+        mode,
+        duration=GAME_OVER_ANIMATION_SECONDS,
+        intensity=1.0,
+        particle_count=150,
+        speed=1.0,
+    ):
+        self.size = size
+        self.mode = mode
+        self.duration = duration
+        self.intensity = intensity
+        self.particle_count = particle_count
+        self.speed = speed
+        self.started_at = None
+        self._rng = random.Random()
+        self._confetti = []
+        self._last_glitch_at = -1.0
+        self._glitch_slices = []
+        self._glitch_blocks = []
+
+    def start(self, now):
+        self.started_at = now
+        self._rng.seed(int(now * 1000))
+        self._last_glitch_at = -1.0
+        self._glitch_slices = []
+        self._glitch_blocks = []
+        self._confetti = []
+        if self.mode == "victory":
+            self._spawn_confetti()
+
+    def transition_progress(self, now):
+        if self.started_at is None:
+            return 0.0
+        elapsed = max(0.0, now - self.started_at)
+        return max(0.0, min(1.0, elapsed / GAME_OVER_TRANSITION_SECONDS))
+
+    def _spawn_confetti(self):
+        width, height = self.size
+        palette = (
+            (95, 230, 255),
+            (65, 220, 130),
+            (245, 205, 80),
+            (255, 105, 185),
+            (255, 165, 80),
+            (170, 130, 255),
+            (255, 255, 255),
+        )
+        for index in range(self.particle_count):
+            side = -1 if index % 2 == 0 else 1
+            x = -30 if side < 0 else width + 30
+            y = self._rng.uniform(65, height * 0.62)
+            speed_x = self._rng.uniform(210, 520) * -side * self.speed
+            speed_y = self._rng.uniform(-260, 95) * self.speed
+            size = self._rng.randint(4, 11)
+            shape = self._rng.choice(("rect", "line", "circle"))
+            self._confetti.append(
+                {
+                    "x": x + self._rng.uniform(-80, 35) * side,
+                    "y": y,
+                    "vx": speed_x,
+                    "vy": speed_y,
+                    "size": size,
+                    "angle": self._rng.uniform(0, math.tau),
+                    "spin": self._rng.uniform(-7.0, 7.0),
+                    "color": self._rng.choice(palette),
+                    "shape": shape,
+                    "delay": self._rng.uniform(0.0, 0.45),
+                }
+            )
+
+    def _draw_confetti(self, surface, elapsed):
+        width, height = self.size
+        fade = max(0.0, min(1.0, (self.duration - elapsed) / 1.4))
+        for piece in self._confetti:
+            active_time = (elapsed - piece["delay"]) * self.speed
+            if active_time < 0:
+                continue
+            gravity = 220 * self.intensity
+            drift = math.sin(active_time * 4.2 + piece["angle"]) * 28
+            x = piece["x"] + piece["vx"] * active_time + drift
+            y = piece["y"] + piece["vy"] * active_time + 0.5 * gravity * active_time * active_time
+            if y > height + 40 or x < -90 or x > width + 90:
+                continue
+            alpha = int(230 * fade)
+            color = (*piece["color"], alpha)
+            size = piece["size"]
+            angle = piece["angle"] + piece["spin"] * active_time
+            if piece["shape"] == "circle":
+                pygame.draw.circle(surface, color, (int(x), int(y)), max(2, size // 2))
+            elif piece["shape"] == "line":
+                dx = math.cos(angle) * size * 1.5
+                dy = math.sin(angle) * size * 1.5
+                pygame.draw.line(surface, color, (x - dx, y - dy), (x + dx, y + dy), 2)
+            else:
+                rect = pygame.Rect(0, 0, size * 2, size)
+                rect.center = (int(x), int(y))
+                pygame.draw.rect(surface, color, rect, border_radius=2)
+
+    def _refresh_loss_glitch(self, now, elapsed):
+        if now - self._last_glitch_at < 0.055:
+            return
+        self._last_glitch_at = now
+        width, height = self.size
+        pulse = 0.65 + 0.35 * math.sin(elapsed * 11.0)
+        strength = self.intensity * pulse
+        slice_count = max(10, int(18 * strength))
+        self._glitch_slices = []
+        for _ in range(slice_count):
+            y = self._rng.randint(0, height - 2)
+            h = self._rng.randint(2, max(5, int(22 * strength)))
+            shift = self._rng.randint(-int(48 * strength), int(48 * strength))
+            alpha = self._rng.randint(35, 120)
+            self._glitch_slices.append((y, h, shift, alpha))
+
+        block_count = max(4, int(14 * strength))
+        self._glitch_blocks = []
+        for _ in range(block_count):
+            block_w = self._rng.randint(24, 150)
+            block_h = self._rng.randint(4, 34)
+            x = self._rng.randint(0, max(0, width - block_w))
+            y = self._rng.randint(70, max(70, height - block_h))
+            color = self._rng.choice(
+                (
+                    (120, 0, 18, self._rng.randint(70, 160)),
+                    (190, 20, 35, self._rng.randint(55, 135)),
+                    (55, 0, 8, self._rng.randint(100, 190)),
+                    (255, 40, 55, self._rng.randint(35, 95)),
+                )
+            )
+            self._glitch_blocks.append((x, y, block_w, block_h, color))
+
+    def _draw_loss_glitch(self, surface, elapsed, now):
+        width, height = self.size
+        self._refresh_loss_glitch(now, elapsed)
+        layer = pygame.Surface((width, height), pygame.SRCALPHA)
+        layer.fill((20, 0, 5, int(35 + 40 * self.intensity)))
+        for y, h, shift, alpha in self._glitch_slices:
+            color = (210, 20, 42, alpha)
+            pygame.draw.rect(layer, color, pygame.Rect(max(0, shift), y, width, h))
+            if self._rng.random() < 0.45:
+                pygame.draw.rect(layer, (40, 0, 8, alpha + 40), pygame.Rect(0, y + h, width, 2))
+        for x, y, block_w, block_h, color in self._glitch_blocks:
+            pygame.draw.rect(layer, color, pygame.Rect(x, y, block_w, block_h))
+        for y in range(self._rng.randint(0, 5), height, 6):
+            pygame.draw.line(layer, (120, 0, 18, 42), (0, y), (width, y), 1)
+        if self._rng.random() < 0.35:
+            tear_y = self._rng.randint(95, height - 80)
+            pygame.draw.rect(layer, (255, 20, 35, 120), pygame.Rect(0, tear_y, width, 3))
+        surface.blit(layer, (self._rng.randint(-4, 4), self._rng.randint(-2, 2)))
+
+    def draw(self, surface, now):
+        if self.started_at is None:
+            self.start(now)
+        elapsed = max(0.0, now - self.started_at)
+        if self.mode == "victory":
+            layer = pygame.Surface(self.size, pygame.SRCALPHA)
+            self._draw_confetti(layer, min(elapsed, self.duration))
+            surface.blit(layer, (0, 0))
+        else:
+            self._draw_loss_glitch(surface, min(elapsed, self.duration), now)
 
 
 def main():
@@ -954,14 +1508,10 @@ def main():
     role_reveal = None
     role_reveal_seen = False
     wrong_answer_effect = None
-    insights_scroll = 0
-    insights_scroll_max = 0
-    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
-    insights_scroll_dragging = False
-    insights_scroll_drag_offset = 0
+    report_open = False
+    report_page = 0
+    end_screen_animation = None
+    end_screen_animation_key = None
     notice = f"Connecting to {uri}..."
     notice_color = MUTED
     notice_until = 0
@@ -974,45 +1524,16 @@ def main():
         now = time.monotonic()
         dt = min(0.05, now - last_frame_time)
         last_frame_time = now
-        if state.get("status") in ("win", "loss") and insights_scroll_max > 0:
-            held_keys = pygame.key.get_pressed()
-            held_direction = 0
-            if held_keys[pygame.K_DOWN] or held_keys[pygame.K_s] or held_keys[pygame.K_j] or held_keys[pygame.K_SPACE]:
-                held_direction += 1
-            if held_keys[pygame.K_UP] or held_keys[pygame.K_w] or held_keys[pygame.K_k]:
-                held_direction -= 1
-            if held_direction:
-                insights_scroll = max(
-                    0,
-                    min(insights_scroll_max, insights_scroll + int(480 * dt * held_direction)),
-                )
         for event in pygame.event.get():
             if event.type == pygame.QUIT:
                 running = False
-            elif role_reveal and now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS:
+            elif role_reveal and now - role_reveal["started_at"] < role_reveal_total_seconds(role_reveal):
                 if event.type == pygame.KEYDOWN and event.key in (
                     pygame.K_RETURN,
                     pygame.K_SPACE,
                     pygame.K_ESCAPE,
                 ):
-                    role_reveal["started_at"] = now - ROLE_REVEAL_SECONDS
-            elif event.type == pygame.MOUSEWHEEL and state.get("status") in ("win", "loss"):
-                insights_scroll = max(0, min(insights_scroll_max, insights_scroll - event.y * 160))
-            elif event.type == pygame.MOUSEBUTTONDOWN and state.get("status") in ("win", "loss") and event.button in (4, 5):
-                direction = -1 if event.button == 4 else 1
-                insights_scroll = max(0, min(insights_scroll_max, insights_scroll + direction * 160))
-            elif event.type == pygame.MOUSEBUTTONUP and event.button == 1:
-                insights_scroll_dragging = False
-            elif event.type == pygame.MOUSEMOTION and insights_scroll_dragging:
-                track_range = insights_scroll_track_rect.height - insights_scroll_thumb_rect.height
-                if track_range > 0 and insights_scroll_max > 0:
-                    thumb_y = event.pos[1] - insights_scroll_drag_offset
-                    thumb_y = max(
-                        insights_scroll_track_rect.y,
-                        min(insights_scroll_track_rect.bottom - insights_scroll_thumb_rect.height, thumb_y),
-                    )
-                    ratio = (thumb_y - insights_scroll_track_rect.y) / track_range
-                    insights_scroll = int(ratio * insights_scroll_max)
+                    role_reveal["started_at"] = now - role_reveal_total_seconds(role_reveal)
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if guide_open:
                     if GUIDE_BUTTON_RECT.collidepoint(event.pos):
@@ -1022,33 +1543,49 @@ def main():
                     if clicked_tab:
                         guide_tab = clicked_tab
                     continue
-                if state.get("status") in ("win", "loss"):
-                    if insights_scroll_up_rect.collidepoint(event.pos):
-                        insights_scroll = 0
-                        continue
-                    if insights_scroll_down_rect.collidepoint(event.pos):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 260)
-                        continue
-                    if insights_scroll_track_rect.collidepoint(event.pos) and insights_scroll_max > 0:
-                        if insights_scroll_thumb_rect.collidepoint(event.pos):
-                            insights_scroll_dragging = True
-                            insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
-                        elif event.pos[1] < insights_scroll_thumb_rect.y:
-                            insights_scroll = max(0, insights_scroll - 180)
-                        else:
-                            insights_scroll = min(insights_scroll_max, insights_scroll + 180)
-                        continue
-                    if insights_scroll_thumb_rect.collidepoint(event.pos):
-                        insights_scroll_dragging = True
-                        insights_scroll_drag_offset = event.pos[1] - insights_scroll_thumb_rect.y
-                        continue
+                if state.get("status") in ("win", "loss") and report_open:
+                    total_pages = report_page_count(state)
+                    if REPORT_CLOSE_RECT.collidepoint(event.pos):
+                        report_open = False
+                    elif REPORT_PREV_RECT.collidepoint(event.pos):
+                        report_page = max(0, report_page - 1)
+                    elif REPORT_NEXT_RECT.collidepoint(event.pos):
+                        report_page = min(total_pages - 1, report_page + 1)
+                    continue
+                if state.get("status") in ("win", "loss") and REPORT_BUTTON_RECT.collidepoint(event.pos):
+                    report_open = True
+                    report_page = 0
+                    continue
                 if pending_task:
                     continue
                 if GUIDE_BUTTON_RECT.collidepoint(event.pos):
                     guide_open = not guide_open
                     guide_tab = "overview"
             elif event.type == pygame.KEYDOWN:
-                if event.key == pygame.K_ESCAPE:
+                if state["status"] in ("win", "loss") and report_open:
+                    total_pages = report_page_count(state)
+                    if event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
+                        report_open = False
+                    elif event.key in (pygame.K_LEFT, pygame.K_a, pygame.K_PAGEUP):
+                        report_page = max(0, report_page - 1)
+                    elif event.key in (pygame.K_RIGHT, pygame.K_d, pygame.K_PAGEDOWN, pygame.K_SPACE):
+                        report_page = min(total_pages - 1, report_page + 1)
+                    elif event.key == pygame.K_HOME:
+                        report_page = 0
+                    elif event.key == pygame.K_END:
+                        report_page = total_pages - 1
+                    elif event.key == pygame.K_r:
+                        network.send({"type": "reset_game"})
+                        selected_role = ""
+                        report_open = False
+                        report_page = 0
+                        end_screen_animation = None
+                        end_screen_animation_key = None
+                        set_player_fixing(player_visuals, player_id, False, now)
+                        popup = None
+                        result_popup = None
+                        pending_task = None
+                elif event.key == pygame.K_ESCAPE:
                     if sabotage_menu_open:
                         sabotage_menu_open = False
                         ability_target_mode = ""
@@ -1070,37 +1607,14 @@ def main():
                 elif state["status"] in ("win", "loss") and event.key == pygame.K_r:
                     network.send({"type": "reset_game"})
                     selected_role = ""
-                    insights_scroll = 0
-                    insights_scroll_dragging = False
+                    report_open = False
+                    report_page = 0
+                    end_screen_animation = None
+                    end_screen_animation_key = None
                     set_player_fixing(player_visuals, player_id, False, now)
                     popup = None
                     result_popup = None
                     pending_task = None
-                elif state["status"] in ("win", "loss") and event.key in (
-                    pygame.K_UP,
-                    pygame.K_DOWN,
-                    pygame.K_PAGEUP,
-                    pygame.K_PAGEDOWN,
-                    pygame.K_HOME,
-                    pygame.K_END,
-                    pygame.K_w,
-                    pygame.K_s,
-                    pygame.K_k,
-                    pygame.K_j,
-                    pygame.K_SPACE,
-                ):
-                    if event.key in (pygame.K_UP, pygame.K_w, pygame.K_k):
-                        insights_scroll = max(0, insights_scroll - 70)
-                    elif event.key in (pygame.K_DOWN, pygame.K_s, pygame.K_j):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 70)
-                    elif event.key == pygame.K_PAGEUP:
-                        insights_scroll = max(0, insights_scroll - 190)
-                    elif event.key in (pygame.K_PAGEDOWN, pygame.K_SPACE):
-                        insights_scroll = min(insights_scroll_max, insights_scroll + 190)
-                    elif event.key == pygame.K_HOME:
-                        insights_scroll = 0
-                    elif event.key == pygame.K_END:
-                        insights_scroll = insights_scroll_max
                 elif result_popup:
                     if event.key in (pygame.K_RETURN, pygame.K_ESCAPE):
                         result_popup = None
@@ -1276,10 +1790,13 @@ def main():
                         not role_reveal_seen
                         and assigned_role in ("crewmate", "impostor")
                     ):
+                        glitch_intro = GlitchIntro((WINDOW_WIDTH, WINDOW_HEIGHT))
+                        glitch_intro.start(now)
                         role_reveal = {
                             "started_at": now,
                             "role": assigned_role,
                             "specialty": me.get("specialty", ""),
+                            "glitch_intro": glitch_intro,
                         }
                         role_reveal_seen = True
                         guide_open = False
@@ -1302,6 +1819,9 @@ def main():
                     role_reveal = None
                     role_reveal_seen = False
                     wrong_answer_effect = None
+                if phase not in ("game_over", "win", "loss"):
+                    end_screen_animation = None
+                    end_screen_animation_key = None
             elif message_type == "task_opened":
                 pending_task = None
                 popup = message
@@ -1333,19 +1853,26 @@ def main():
                 pending_task = None
                 set_player_fixing(player_visuals, player_id, False, now)
             elif message_type == "game_over":
+                was_game_over = state.get("status") in ("win", "loss")
+                previous_result = state.get("result")
                 state["result"] = message["result"]
                 state["phase"] = "game_over"
                 state["status"] = "win" if message["result"] == "crewmate_win" else "loss"
-                insights_scroll = 0
+                if not was_game_over or previous_result != message["result"]:
+                    report_open = False
+                    report_page = 0
+                    end_screen_animation = None
+                    end_screen_animation_key = None
                 set_player_fixing(player_visuals, player_id, False, now)
                 popup = None
                 result_popup = None
                 pending_task = None
                 role_reveal = None
                 wrong_answer_effect = None
-                insights_scroll_dragging = False
 
-        reveal_active = bool(role_reveal and now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS)
+        reveal_active = bool(
+            role_reveal and now - role_reveal["started_at"] < role_reveal_total_seconds(role_reveal)
+        )
         if (
             screen_name == "game"
             and not popup
@@ -1990,10 +2517,27 @@ def main():
                 )
 
             if state["status"] in ("win", "loss"):
+                result = state.get("result") or ("crewmate_win" if state["status"] == "win" else "impostor_win")
+                me = state["players"].get(player_id, {})
+                player_won = local_player_won(result, me)
+                animation_mode = "victory" if player_won else "defeat"
+                animation_key = (result, animation_mode)
+                if end_screen_animation is None or end_screen_animation_key != animation_key:
+                    end_screen_animation = EndScreenAnimation(
+                        (WINDOW_WIDTH, WINDOW_HEIGHT),
+                        animation_mode,
+                        intensity=1.0 if animation_mode == "victory" else 1.12,
+                        particle_count=170 if animation_mode == "victory" else 90,
+                        speed=1.0,
+                    )
+                    end_screen_animation.start(now)
+                    end_screen_animation_key = animation_key
+
+                transition = end_screen_animation.transition_progress(now)
                 overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
-                overlay.fill((4, 7, 12, 220))
+                overlay.fill((4, 7, 12, int(220 * transition)))
                 screen.blit(overlay, (0, 0))
-                won = state["status"] == "win"
+                end_screen_animation.draw(screen, now)
                 score = state.get("score", {})
                 average_health = score.get("average_health", 0)
                 baseline_health = score.get("baseline_health", 50)
@@ -2004,23 +2548,34 @@ def main():
                 defender_text = compact_number(defender_score)
                 attacker_text = compact_number(attacker_score)
                 ended_by_timer = state.get("game_over_reason") == "timer"
-                if ended_by_timer and won:
-                    title = "DEFENDERS HELD THE LAB"
+                title = game_over_title(result, ended_by_timer)
+                defenders_won = result == "crewmate_win"
+                if ended_by_timer and defenders_won:
                     detail = f"Final lab health {average_text}% vs starting {baseline_text}%"
                     score_line = f"Net recovered: +{defender_text}%"
                 elif ended_by_timer:
-                    title = "ATTACKERS DID MORE DAMAGE"
                     detail = f"Final lab health {average_text}% vs starting {baseline_text}%"
                     score_line = f"Net destroyed: +{attacker_text}%"
                 else:
-                    title = "DEFENDERS RESTORED THE LAB" if won else "ATTACKERS CRASHED THE LAB"
-                    detail = "Systems restored to 100%" if won else "Systems reduced to 0%"
+                    detail = "Systems restored to 100%" if defenders_won else "Systems reduced to 0%"
                     score_line = f"Final lab health: {average_text}%"
+                title_color = GREEN if defenders_won else ORANGE
+                if not player_won:
+                    title_color = RED
                 draw_text(
                     screen,
                     title_font,
                     title,
-                    GREEN if won else RED,
+                    (3, 7, 12),
+                    WINDOW_WIDTH // 2 + 2,
+                    132,
+                    center=True,
+                )
+                draw_text(
+                    screen,
+                    title_font,
+                    title,
+                    title_color,
                     WINDOW_WIDTH // 2,
                     130,
                     center=True,
@@ -2043,131 +2598,33 @@ def main():
                     215,
                     center=True,
                 )
-                insights = state.get("learning_insights", {})
-                own_insight = insights.get("self") or {}
-                player_insights = insights.get("players", [])
-                panel = pygame.Rect(55, 245, 890, 405)
-                pygame.draw.rect(screen, PANEL, panel, border_radius=8)
-                pygame.draw.rect(screen, (80, 120, 175), panel, 2, 8)
-                draw_text(screen, font, "Player Insights", YELLOW, panel.x + 24, panel.y + 16)
-                draw_text(screen, small_font, "Mouse wheel, hold Down/S/Space, or click MORE", MUTED, panel.right - 410, panel.y + 20)
-                mistakes = own_insight.get("mistakes", [])
-                scroll_rect = pygame.Rect(panel.x + 24, panel.y + 50, panel.width - 48, panel.height - 90)
-                report_lines = []
-                insight_line_height = small_font.get_linesize() + 5
-
-                def add_report_line(text, color=TEXT, indent=0, gap=0):
-                    if text:
-                        width = scroll_rect.width - 34 - indent
-                        for line in wrapped_lines(small_font, text, width):
-                            report_lines.append((line, color, indent, insight_line_height))
-                    if gap:
-                        report_lines.append(("", color, indent, gap))
-
-                add_report_line("Summary Statistics", YELLOW, gap=8)
-                if own_insight.get("attempts", 0):
-                    accuracy = own_insight.get("accuracy", 0)
-                    add_report_line(
-                        f"You: {own_insight.get('correct', 0)}/{own_insight.get('attempts', 0)} correct ({accuracy}%)"
-                    )
-                    add_report_line(
-                        "Strong: "
-                        + format_insight_list(
-                            own_insight.get("strengths", [])[:1],
-                            "not enough correct answers yet",
-                        ),
-                        GREEN,
-                    )
-                    add_report_line(
-                        "Review: "
-                        + format_insight_list(
-                            own_insight.get("weaknesses", [])[:1],
-                            "no weak topic found",
-                        ),
-                        ORANGE,
-                        gap=10,
-                    )
-                else:
-                    add_report_line("No challenge attempts recorded this round.", MUTED, gap=10)
-
-                add_report_line("Missed Questions", YELLOW, gap=6)
-                if mistakes:
-                    for index, mistake in enumerate(mistakes, start=1):
-                        add_report_line(
-                            f"{index}. {mistake.get('topic', 'Topic')} | {mistake.get('system', 'Lab')}",
-                            YELLOW,
-                        )
-                        add_report_line(f"Question: {mistake.get('question', '')}", TEXT, indent=14)
-                        add_report_line(
-                            f"Your answer: {mistake.get('your_answer', '(blank)')}",
-                            ORANGE,
-                            indent=14,
-                        )
-                        add_report_line(
-                            f"Correct answer: {mistake.get('correct_answer', '')}",
-                            GREEN,
-                            indent=14,
-                            gap=10,
-                        )
-                else:
-                    add_report_line("No wrong answers to review yet.", MUTED)
-                add_report_line("", gap=8)
-                add_report_line("Team Snapshot", YELLOW, gap=4)
-                for insight in player_insights[:5]:
-                    name = insight.get("name", "Player")[:18]
-                    attempts = insight.get("attempts", 0)
-                    accuracy = insight.get("accuracy", 0)
-                    line = f"{name}: {accuracy}% over {attempts} Qs" if attempts else f"{name}: no attempts"
-                    add_report_line(line, TEXT if attempts else MUTED)
-
-                content_height = sum(height for _, _, _, height in report_lines) + 32
-                max_scroll = max(0, content_height - scroll_rect.height)
-                insights_scroll = min(insights_scroll, max_scroll)
-
-                pygame.draw.rect(screen, (11, 16, 26), scroll_rect, border_radius=5)
-                old_clip = screen.get_clip()
-                screen.set_clip(scroll_rect)
-                draw_y = scroll_rect.y + 8 - insights_scroll
-                for text, color, indent, line_height in report_lines:
-                    if text and scroll_rect.y - 22 <= draw_y <= scroll_rect.bottom:
-                        draw_text(screen, small_font, text, color, scroll_rect.x + 12 + indent, draw_y)
-                    draw_y += line_height
-                screen.set_clip(old_clip)
-
-                if max_scroll > 0:
-                    track = pygame.Rect(scroll_rect.right - 10, scroll_rect.y + 6, 4, scroll_rect.height - 12)
-                    thumb_height = max(18, int(track.height * scroll_rect.height / content_height))
-                    thumb_y = track.y + int((track.height - thumb_height) * (insights_scroll / max_scroll))
-                    pygame.draw.rect(screen, (42, 56, 78), track, border_radius=2)
-                    thumb = pygame.Rect(track.x - 3, thumb_y, 10, thumb_height)
-                    pygame.draw.rect(screen, YELLOW, thumb, border_radius=3)
-                    insights_scroll_track_rect = track.inflate(16, 4)
-                    insights_scroll_thumb_rect = thumb.inflate(10, 4)
-                    insights_scroll_max = max_scroll
-                    top_button = pygame.Rect(panel.right - 208, panel.bottom - 35, 92, 28)
-                    more_button = pygame.Rect(panel.right - 106, panel.bottom - 35, 92, 28)
-                    insights_scroll_up_rect = top_button.inflate(16, 16)
-                    insights_scroll_down_rect = more_button.inflate(16, 16)
-                    pygame.draw.rect(screen, (13, 20, 32), top_button, border_radius=4)
-                    pygame.draw.rect(screen, (80, 120, 175), top_button, 1, 4)
-                    pygame.draw.rect(screen, (13, 20, 32), more_button, border_radius=4)
-                    pygame.draw.rect(screen, YELLOW, more_button, 1, 4)
-                    draw_text(screen, small_font, "TOP", MUTED, top_button.centerx, top_button.centery, center=True)
-                    draw_text(screen, small_font, "MORE", YELLOW, more_button.centerx, more_button.centery, center=True)
-                    draw_text(screen, small_font, "Hold S/Down/Space or click MORE", MUTED, panel.x + 24, panel.bottom - 30)
-                else:
-                    insights_scroll_track_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_thumb_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_up_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_down_rect = pygame.Rect(0, 0, 0, 0)
-                    insights_scroll_max = 0
+                draw_text(
+                    screen,
+                    font,
+                    "Open the full report for player insights, missed questions, and team performance.",
+                    TEXT,
+                    WINDOW_WIDTH // 2,
+                    292,
+                    center=True,
+                )
+                pygame.draw.rect(screen, (13, 20, 32), REPORT_BUTTON_RECT, border_radius=6)
+                pygame.draw.rect(screen, YELLOW, REPORT_BUTTON_RECT, 2, 6)
+                draw_text(
+                    screen,
+                    small_font,
+                    "View Full Report",
+                    YELLOW,
+                    REPORT_BUTTON_RECT.centerx,
+                    REPORT_BUTTON_RECT.centery,
+                    center=True,
+                )
                 draw_text(
                     screen,
                     small_font,
                     "Press R to reset the shared lab",
                     MUTED,
                     WINDOW_WIDTH // 2,
-                    674,
+                    402,
                     center=True,
                 )
 
@@ -2185,6 +2642,10 @@ def main():
 
         if guide_open:
             draw_lab_guide(screen, title_font, font, small_font, state, guide_tab)
+
+        if report_open and state.get("status") in ("win", "loss"):
+            report_page = max(0, min(report_page, report_page_count(state) - 1))
+            draw_full_report(screen, title_font, font, small_font, state, report_page)
 
         if notice and (notice_until == 0 or now < notice_until):
             rendered_width = small_font.size(notice)[0]
@@ -2214,7 +2675,7 @@ def main():
                 )
 
         if role_reveal:
-            if now - role_reveal["started_at"] < ROLE_REVEAL_SECONDS:
+            if now - role_reveal["started_at"] < role_reveal_total_seconds(role_reveal):
                 draw_role_reveal(screen, title_font, font, small_font, role_reveal, now)
             else:
                 role_reveal = None
