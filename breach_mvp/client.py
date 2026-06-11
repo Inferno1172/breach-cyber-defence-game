@@ -2215,6 +2215,12 @@ def main():
                         notice = "Move within 80 pixels of a terminal."
                         notice_color = YELLOW
                         notice_until = now + 2
+                elif screen_name == "game" and event.key == pygame.K_z:
+                    if state.get("phase") == "playing":
+                        network.send({"type": "demo_end_match"})
+                        notice = "Demo speedrun: ending match..."
+                        notice_color = YELLOW
+                        notice_until = now + 2
                 elif screen_name == "game" and event.key == pygame.K_x:
                     me = state["players"].get(player_id, {})
                     if me.get("social_role") == ROLE_ATTACKER and me.get("life_state") == "alive":
