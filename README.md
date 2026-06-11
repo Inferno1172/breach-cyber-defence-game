@@ -66,6 +66,8 @@ Flow:
 
 - Move: `WASD` or arrow keys
 - Repair or attack nearby system: `E`
+- Cheatsheet: click the bottom-right Cheatsheet button and scroll through game
+  concepts
 - Guide: click the bottom-right Guide button
 - Attacker abilities: `X`, then spend Attack Points with `1-3`
 - Reset after game over: `R`
@@ -108,8 +110,8 @@ Flow:
   - Python Engineer: programming repair or attack bonus
   - Cryptographer: pwn repair or attack bonus
   - Network Analyst: reverse-engineering repair or attack bonus
-- In-game Guide explains the current lab status, core loop, and attacker
-  abilities
+- In-game Cheatsheet summarizes the Python, pwn, and reverse-engineering
+  concepts used by challenges; the Guide explains the core loop and abilities
 
 Compatibility note: the internal JSON protocol values for team assignment and
 results are centralized in `protocol.py`. Keep server and client constants in

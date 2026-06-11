@@ -12,6 +12,7 @@ import time
 import pygame
 import websockets
 
+from challenges import CHEATSHEET_TOPICS
 from config import (
     INTERACTION_RANGE,
     NORMAL_TERMINALS,
@@ -85,6 +86,13 @@ LAB_AMBIENT_PROPS = (
 TITLE_FONT_CANDIDATES = ("bahnschrift", "segoeuisemibold", "segoeui", "arial")
 UI_FONT_CANDIDATES = ("bahnschrift", "segoeui", "arial", "calibri")
 GUIDE_BUTTON_RECT = pygame.Rect(WINDOW_WIDTH - 150, WINDOW_HEIGHT - 54, 130, 36)
+CHEATSHEET_BUTTON_RECT = GUIDE_BUTTON_RECT.move(0, -44)
+CHEATSHEET_BOX_RECT = pygame.Rect(70, 54, 860, 580)
+CHEATSHEET_VIEWPORT_RECT = pygame.Rect(104, 148, 770, 452)
+CHEATSHEET_SECTION_HEADER_HEIGHT = 70
+CHEATSHEET_SECTION_GAP = 18
+CHEATSHEET_TOPIC_HEIGHT = 58
+CHEATSHEET_SCROLL_STEP = 48
 GUIDE_TABS = (
     ("overview", "Overview"),
     ("roles", "Roles"),
@@ -1260,6 +1268,210 @@ def guide_tab_at(position):
     return None
 
 
+def cheatsheet_content_height() -> int:
+    section_height = sum(
+        CHEATSHEET_SECTION_HEADER_HEIGHT
+        + len(section["topics"]) * CHEATSHEET_TOPIC_HEIGHT
+        + CHEATSHEET_SECTION_GAP
+        for section in CHEATSHEET_TOPICS.values()
+    )
+    return section_height - CHEATSHEET_SECTION_GAP
+
+
+def clamp_cheatsheet_scroll(scroll: int) -> int:
+    max_scroll = max(0, cheatsheet_content_height() - CHEATSHEET_VIEWPORT_RECT.height)
+    return max(0, min(scroll, max_scroll))
+
+
+def draw_cheatsheet_section_header(
+    surface: pygame.Surface,
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+    terminal_id: str,
+    y: int,
+) -> None:
+    terminal = TERMINALS[terminal_id]
+    section = CHEATSHEET_TOPICS[terminal_id]
+    draw_text(surface, font, terminal["label"], terminal["color"], 6, y + 4)
+    draw_text(surface, small_font, section["title"], TEXT, 6, y + 30)
+    draw_wrapped_block(
+        surface,
+        small_font,
+        section["summary"],
+        MUTED,
+        224,
+        y + 6,
+        surface.get_width() - 236,
+        18,
+    )
+
+
+def draw_cheatsheet_topic_row(
+    surface: pygame.Surface,
+    small_font: pygame.font.Font,
+    terminal_id: str,
+    topic: str,
+    description: str,
+    y: int,
+) -> None:
+    row = pygame.Rect(
+        4,
+        y,
+        surface.get_width() - 8,
+        CHEATSHEET_TOPIC_HEIGHT - 6,
+    )
+    pygame.draw.rect(surface, (12, 19, 31), row, border_radius=6)
+    pygame.draw.rect(surface, (48, 65, 91), row, 1, 6)
+    color = TERMINALS[terminal_id]["color"]
+    draw_text(surface, small_font, topic, color, row.x + 14, row.y + 10)
+    draw_wrapped_block(
+        surface,
+        small_font,
+        description,
+        TEXT,
+        row.x + 212,
+        row.y + 9,
+        row.width - 226,
+        18,
+    )
+
+
+def draw_cheatsheet_content(
+    surface: pygame.Surface,
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+) -> None:
+    y = 0
+    for terminal_id in NORMAL_TERMINALS:
+        section = CHEATSHEET_TOPICS[terminal_id]
+        draw_cheatsheet_section_header(surface, font, small_font, terminal_id, y)
+        y += CHEATSHEET_SECTION_HEADER_HEIGHT
+        for topic, description in section["topics"]:
+            draw_cheatsheet_topic_row(
+                surface,
+                small_font,
+                terminal_id,
+                topic,
+                description,
+                y,
+            )
+            y += CHEATSHEET_TOPIC_HEIGHT
+        y += CHEATSHEET_SECTION_GAP
+
+
+def draw_cheatsheet_scrollbar(surface: pygame.Surface, scroll: int) -> None:
+    content_height = cheatsheet_content_height()
+    track = pygame.Rect(
+        CHEATSHEET_VIEWPORT_RECT.right + 8,
+        CHEATSHEET_VIEWPORT_RECT.y,
+        6,
+        CHEATSHEET_VIEWPORT_RECT.height,
+    )
+    pygame.draw.rect(surface, (8, 14, 24), track, border_radius=3)
+    thumb_height = max(36, int(track.height * track.height / content_height))
+    max_scroll = content_height - CHEATSHEET_VIEWPORT_RECT.height
+    thumb_y = track.y + int((track.height - thumb_height) * scroll / max_scroll)
+    thumb = pygame.Rect(track.x, thumb_y, track.width, thumb_height)
+    pygame.draw.rect(surface, (80, 120, 175), thumb, border_radius=3)
+
+
+def draw_cheatsheet_frame(
+    surface: pygame.Surface,
+    title_font: pygame.font.Font,
+    small_font: pygame.font.Font,
+) -> None:
+    overlay = pygame.Surface((WINDOW_WIDTH, WINDOW_HEIGHT), pygame.SRCALPHA)
+    overlay.fill((0, 0, 0, 215))
+    surface.blit(overlay, (0, 0))
+    pygame.draw.rect(surface, (17, 25, 39), CHEATSHEET_BOX_RECT, border_radius=10)
+    pygame.draw.rect(surface, (80, 120, 175), CHEATSHEET_BOX_RECT, 2, 10)
+    draw_text(
+        surface,
+        title_font,
+        "Cybersecurity Cheatsheet",
+        TEXT,
+        CHEATSHEET_BOX_RECT.centerx,
+        84,
+        center=True,
+    )
+    draw_text(
+        surface,
+        small_font,
+        "Mouse wheel or Arrow / Page keys to scroll",
+        MUTED,
+        CHEATSHEET_BOX_RECT.centerx,
+        119,
+        center=True,
+    )
+    draw_text(
+        surface,
+        small_font,
+        "Esc to close",
+        MUTED,
+        CHEATSHEET_BOX_RECT.right - 82,
+        78,
+        center=True,
+    )
+    pygame.draw.rect(surface, (8, 14, 24), CHEATSHEET_VIEWPORT_RECT, border_radius=6)
+
+
+def create_cheatsheet_content(
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+) -> pygame.Surface:
+    content_size = (
+        CHEATSHEET_VIEWPORT_RECT.width - 18,
+        cheatsheet_content_height(),
+    )
+    content = pygame.Surface(content_size, pygame.SRCALPHA)
+    draw_cheatsheet_content(content, font, small_font)
+    return content
+
+
+def draw_cheatsheet(
+    surface: pygame.Surface,
+    title_font: pygame.font.Font,
+    font: pygame.font.Font,
+    small_font: pygame.font.Font,
+    scroll: int,
+) -> None:
+    draw_cheatsheet_frame(surface, title_font, small_font)
+    content = create_cheatsheet_content(font, small_font)
+    clamped_scroll = clamp_cheatsheet_scroll(scroll)
+    source = pygame.Rect(
+        0,
+        clamped_scroll,
+        content.get_width(),
+        CHEATSHEET_VIEWPORT_RECT.height,
+    )
+    surface.blit(content, CHEATSHEET_VIEWPORT_RECT.topleft, source)
+    pygame.draw.rect(surface, (42, 56, 78), CHEATSHEET_VIEWPORT_RECT, 1, 6)
+    draw_cheatsheet_scrollbar(surface, clamped_scroll)
+
+
+def handle_cheatsheet_key(key: int, scroll: int) -> tuple[int, bool]:
+    if key == pygame.K_ESCAPE:
+        return scroll, False
+    if key in (pygame.K_UP, pygame.K_w):
+        scroll -= CHEATSHEET_SCROLL_STEP
+    elif key in (pygame.K_DOWN, pygame.K_s):
+        scroll += CHEATSHEET_SCROLL_STEP
+    elif key in (pygame.K_PAGEUP, pygame.K_LEFT, pygame.K_a):
+        scroll -= CHEATSHEET_VIEWPORT_RECT.height
+    elif key in (
+        pygame.K_PAGEDOWN,
+        pygame.K_RIGHT,
+        pygame.K_d,
+        pygame.K_SPACE,
+    ):
+        scroll += CHEATSHEET_VIEWPORT_RECT.height
+    elif key == pygame.K_HOME:
+        scroll = 0
+    elif key == pygame.K_END:
+        scroll = cheatsheet_content_height()
+    return clamp_cheatsheet_scroll(scroll), True
+
+
 def draw_guide_panel(surface, rect, accent=None):
     pygame.draw.rect(surface, (12, 19, 31), rect, border_radius=8)
     pygame.draw.rect(surface, (48, 65, 91), rect, 1, 8)
@@ -1726,6 +1938,8 @@ def main():
     answer = ""
     guide_open = False
     guide_tab = "overview"
+    cheatsheet_open = False
+    cheatsheet_scroll = 0
     ability_menu_open = False
     ability_target_mode = ""
     role_reveal = None
@@ -1762,14 +1976,31 @@ def main():
                     pygame.K_ESCAPE,
                 ):
                     role_reveal["started_at"] = now - role_reveal_total_seconds(role_reveal)
+            elif event.type == pygame.MOUSEWHEEL and cheatsheet_open:
+                cheatsheet_scroll = clamp_cheatsheet_scroll(
+                    cheatsheet_scroll - event.y * CHEATSHEET_SCROLL_STEP
+                )
             elif event.type == pygame.MOUSEBUTTONDOWN and event.button == 1:
                 if guide_open:
                     if GUIDE_BUTTON_RECT.collidepoint(event.pos):
                         guide_open = False
                         continue
+                    if CHEATSHEET_BUTTON_RECT.collidepoint(event.pos):
+                        guide_open = False
+                        cheatsheet_open = True
+                        cheatsheet_scroll = 0
+                        continue
                     clicked_tab = guide_tab_at(event.pos)
                     if clicked_tab:
                         guide_tab = clicked_tab
+                    continue
+                if cheatsheet_open:
+                    if CHEATSHEET_BUTTON_RECT.collidepoint(event.pos):
+                        cheatsheet_open = False
+                    elif GUIDE_BUTTON_RECT.collidepoint(event.pos):
+                        cheatsheet_open = False
+                        guide_open = True
+                        guide_tab = "overview"
                     continue
                 if state.get("status") in ("win", "loss") and report_open:
                     total_pages = report_page_count(state)
@@ -1786,10 +2017,21 @@ def main():
                     continue
                 if pending_task:
                     continue
-                if GUIDE_BUTTON_RECT.collidepoint(event.pos):
+                if CHEATSHEET_BUTTON_RECT.collidepoint(event.pos):
+                    cheatsheet_open = not cheatsheet_open
+                    cheatsheet_scroll = 0
+                    guide_open = False
+                elif GUIDE_BUTTON_RECT.collidepoint(event.pos):
                     guide_open = not guide_open
                     guide_tab = "overview"
+                    cheatsheet_open = False
             elif event.type == pygame.KEYDOWN:
+                if cheatsheet_open:
+                    cheatsheet_scroll, cheatsheet_open = handle_cheatsheet_key(
+                        event.key,
+                        cheatsheet_scroll,
+                    )
+                    continue
                 if state["status"] in ("win", "loss") and report_open:
                     total_pages = report_page_count(state)
                     if event.key in (pygame.K_ESCAPE, pygame.K_RETURN):
@@ -2028,6 +2270,7 @@ def main():
                         }
                         role_reveal_seen = True
                         guide_open = False
+                        cheatsheet_open = False
                         ability_menu_open = False
                         ability_target_mode = ""
                         pending_task = None
@@ -2910,7 +3153,21 @@ def main():
             center=True,
         )
 
-        if guide_open:
+        pygame.draw.rect(screen, PANEL, CHEATSHEET_BUTTON_RECT, border_radius=5)
+        pygame.draw.rect(screen, (80, 120, 175), CHEATSHEET_BUTTON_RECT, 2, 5)
+        draw_text(
+            screen,
+            small_font,
+            "Cheatsheet",
+            TEXT,
+            CHEATSHEET_BUTTON_RECT.centerx,
+            CHEATSHEET_BUTTON_RECT.centery,
+            center=True,
+        )
+
+        if cheatsheet_open:
+            draw_cheatsheet(screen, title_font, font, small_font, cheatsheet_scroll)
+        elif guide_open:
             draw_lab_guide(screen, title_font, font, small_font, state, guide_tab)
 
         if report_open and state.get("status") in ("win", "loss"):

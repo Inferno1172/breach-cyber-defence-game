@@ -105,7 +105,7 @@ Enter joins or submits text answers.
 Space toggles lobby ready.
 Number keys choose specialty, vote difficulty, answer MCQs, or choose ability targets.
 E interacts with Data Center, Network Core, and Power Grid.
-The bottom-right Guide button opens the Lab Guide.
+The Cheatsheet button above Guide opens a scrollable concept reference.
 X opens or closes the attacker ability menu for attackers.
 R resets after game over and returns joined players to specialty selection.
 Escape closes the most local open panel first.
@@ -118,7 +118,7 @@ Use cards only for panels, modals, or repeated entities.
 Do not nest cards inside cards.
 Keep controls stable in size and position.
 Do not let dynamic labels cause layout jumps.
-Keep guide content compact and scanable for new players.
+Keep guide and cheatsheet content compact and scanable for new players.
 Avoid marketing-page composition.
 Use color as state language first.
 Green means progress or active success.
@@ -175,7 +175,7 @@ Defender success increases system health.
 Attacker success awards Attack Points and may bank bonus malware damage.
 Every result should show the correct answer, explanation, and real-world relevance.
 Every result should also show a short one-line lesson as the quick memory hook.
-The in-game Lab Guide is static demo guidance, not a generated challenge handbook.
+Lab Guide covers play rules; Cheatsheet content comes from challenge topic metadata.
 Normal repair success is tuned for demo pacing, currently 10 health before specialty bonuses.
 The server deliberately forces some one-word terminology prompts with no answer options.
 If `OPENAI_API_KEY` exists, the server may generate adaptive questions through the OpenAI Responses API.
