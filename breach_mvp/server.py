@@ -1056,6 +1056,15 @@ def finish_match_by_timer():
     set_game_over(status, result, "timer")
 
 
+def force_timer_end_for_demo():
+    global game_started_at
+    if game_status != "playing":
+        return False
+    game_started_at = now() - GAME_DURATION_SECONDS
+    finish_match_by_timer()
+    return True
+
+
 def check_win_loss():
     if game_status != "playing":
         return
@@ -1346,6 +1355,9 @@ async def handle_message(websocket, player_id, message):
                 "impact": impact,
             },
         )
+
+    elif message_type == "demo_end_match":
+        force_timer_end_for_demo()
 
     elif message_type == "reset_game":
         reset_state()
