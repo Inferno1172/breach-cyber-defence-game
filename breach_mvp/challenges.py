@@ -153,6 +153,149 @@ TERMINAL_TOPICS = {
     },
 }
 
+CHEATSHEET_TOPICS = {
+    "terminal_python": {
+        "title": "Python & Secure Automation",
+        "summary": (
+            "Python logic used in repair scripts, plus unsafe patterns that "
+            "expose data or execute attacker input."
+        ),
+        "topics": (
+            (
+                "len() and sequences",
+                "len() returns the number of items in a sequence.",
+            ),
+            (
+                "Loops and accumulation",
+                "Track each iteration and update the running value in order.",
+            ),
+            (
+                "Function and lambda tracing",
+                "Substitute arguments first, then evaluate nested calls inside out.",
+            ),
+            (
+                "Secret handling",
+                "Never print, log, or commit API keys, passwords, or access tokens.",
+            ),
+            (
+                "Unsafe eval",
+                "eval() executes text as Python; never pass it untrusted input.",
+            ),
+            (
+                "Unsafe deserialization",
+                "pickle can execute code; never load untrusted pickle data.",
+            ),
+            (
+                "Patching",
+                "A patch changes vulnerable code so a known weakness cannot be abused.",
+            ),
+            (
+                "Hashes and integrity",
+                "Compare trusted hashes to detect altered files, logs, or code.",
+            ),
+            (
+                "Virtual environments",
+                "venv isolates dependencies so repair tools stay reproducible.",
+            ),
+        ),
+    },
+    "terminal_crypto": {
+        "title": "Pwn & Binary Exploitation",
+        "summary": (
+            "How memory-corruption attacks work, how exploit scripts communicate, "
+            "and which mitigations stop them."
+        ),
+        "topics": (
+            ("netcat (nc)", "Connect to a raw TCP service with: nc HOST PORT."),
+            (
+                "recvuntil()",
+                "Wait for a known prompt before sending the next pwntools payload.",
+            ),
+            (
+                "p64() and packing",
+                "Pack a 64-bit integer into little-endian payload bytes.",
+            ),
+            (
+                "Payloads and shellcode",
+                "Payloads are crafted data; shellcode is injected machine code.",
+            ),
+            (
+                "Buffer overflows",
+                "Writing past a fixed buffer can corrupt data and control flow.",
+            ),
+            (
+                "Bounds checks and fgets",
+                "Validate lengths and use size-limited input before copying data.",
+            ),
+            (
+                "Format strings",
+                "Use printf(\"%s\", input), never input as the format itself.",
+            ),
+            (
+                "Stack canaries",
+                "A checked stack value detects overwrites before return.",
+            ),
+            (
+                "NX / DEP",
+                "Mark data memory non-executable to block injected shellcode.",
+            ),
+            (
+                "ASLR and address leaks",
+                "Randomized addresses hinder exploits; leaks reveal the layout.",
+            ),
+            (
+                "ROP",
+                "Chain existing code gadgets when injected code cannot execute.",
+            ),
+        ),
+    },
+    "terminal_network": {
+        "title": "Reverse Engineering",
+        "summary": (
+            "Read compiled program behavior, validate firmware integrity, and "
+            "trace checks that control hardware."
+        ),
+        "topics": (
+            (
+                "Process return values",
+                "main returning 0 conventionally means successful execution.",
+            ),
+            (
+                "strcmp checks",
+                "strcmp returns 0 for equal strings, so checks often test == 0.",
+            ),
+            (
+                "XOR branches",
+                "Apply the same XOR mask again to recover the original value.",
+            ),
+            (
+                "Firmware integrity",
+                "Verify firmware against a known-good hash before restoration.",
+            ),
+            (
+                "Checksums",
+                "A checksum summarizes bytes so changes can be detected.",
+            ),
+            (
+                "Strings analysis",
+                "Readable strings can expose URLs, commands, and credentials.",
+            ),
+            (
+                "Control-flow tracing",
+                "Follow branches and calls that change safety-critical state.",
+            ),
+            (
+                "Memory-mapped I/O",
+                "Special memory writes often reveal hardware-control code.",
+            ),
+            (
+                "Debugging and patching",
+                "Step through code, then alter binary checks only in controlled labs.",
+            ),
+        ),
+    },
+}
+
 TERMINOLOGY_CHANCE = 0.35
 
 TERMINOLOGY_CHALLENGES = {
