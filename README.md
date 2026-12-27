@@ -1,151 +1,75 @@
-# BREACH: Cyber Lab Defense MVP
+# BREACH — Multiplayer Cyber Defence Game
 
-A small real-time multiplayer Cyber Defense Lab Simulator built with Pygame,
-`asyncio`, and WebSockets.
+BREACH is a real-time multiplayer cyber-defence simulation set in a research lab. Players defend or disrupt critical infrastructure while completing cybersecurity learning challenges, balancing teamwork, strategy and technical knowledge.
 
-The server remains authoritative: clients only send movement and action
-requests. The server validates repairs, attacks, ability effects, system
-health, collisions, cooldowns, and win/loss state.
+**Technologies:** Python, Pygame, asyncio, WebSockets, OpenAI API
 
-The facility is a cybersecurity research lab. Defenders repair systems,
-recover infrastructure, and try to finish the timed round with the strongest
-lab health. The attacker disrupts systems, launches cyber attacks, and tries
-to cause the most net damage before the clock expires.
+**Competition:** BuildingBloCS 2026
 
-The three infrastructure systems are:
+**Achievement:** CSIT Track Winner
 
-- Data Center: Python Basics
-- Network Core: Pwn / binary exploitation
-- Power Grid: Reverse Engineering
+## Features
 
-Each system has server-owned health from 0-100. Defender challenge successes
-increase system health by 10 by default. Attacker challenge successes award
-Attack Points, which are spent on abilities that disrupt or damage systems.
-Defenders receive defense/repair questions for the selected system; attackers
-receive attack/offense questions for that same system.
+- Three infrastructure systems: Data Center (Python fundamentals), Network Core (binary exploitation) and Power Grid (reverse engineering).
+- Players select a unique specialty; the server assigns one attacker and the remaining defenders. Difficulty is selected by lobby vote.
+- Correct defender answers restore health; attackers earn attack points to spend on in-game blackout, false alert and malware injection abilities.
+- An authoritative server manages movement, collisions, health, scoring, cooldowns and match outcomes. Rounds default to 200 seconds.
+- Randomised local questions, optional adaptive AI questions, explanations, an in-game cheatsheet and a post-round performance report.
 
-## Setup
+## Getting started
 
-```powershell
+From the repository root, install dependencies:
+
+```bash
 cd breach_mvp
 python -m pip install -r requirements.txt
 ```
 
-## Local 3-Player Test
+Start the server in one terminal:
 
-Run each command in a separate terminal:
-
-```powershell
-python server.py
-python client.py localhost
-python client.py localhost
-python client.py localhost
-```
-
-Optional adaptive AI questions:
-
-```powershell
-notepad .env
+```bash
 python server.py
 ```
 
-Create `breach_mvp/.env` if it does not exist, then put your real key in
-`OPENAI_API_KEY`. If no API key is set, the server uses local randomized
-questions instead.
+Open three additional terminals in `breach_mvp/` and run the following in each to join the same local game:
 
-Flow:
-
-1. Enter a name.
-2. Choose a cybersecurity specialty with `1`, `2`, or `3`.
-3. Press `Space` in the lobby when ready.
-4. Vote for difficulty with `1` Easy, `2` Medium, or `3` Hard.
-5. The server shows vote results, randomly resolves ties, assigns 1 attacker,
-   and starts the round.
-
-## Controls
-
-- Move: `WASD` or arrow keys
-- Repair or attack nearby system: `E`
-- Cheatsheet: click the bottom-right Cheatsheet button and scroll through game
-  concepts
-- Guide: click the bottom-right Guide button
-- Attacker abilities: `X`, then spend Attack Points with `1-3`
-- Reset after game over: `R`
-
-## Vertical Slice Features
-
-- Player-chosen specialties: Python Engineer, Cryptographer, Network Analyst.
-  Each specialty can be selected by only one player per lobby.
-- Server-assigned social roles: Defender or Attacker
-- Modular repair/attack challenges with categories, difficulty, optional MCQ
-  choices, short-answer prompts, answers, explanations, hints, and learning notes
-- Questions are generated fresh per opened task. With `OPENAI_API_KEY`, the
-  server prepares adaptive questions in the background based on recent misses;
-  without a ready AI question, it uses an instant local randomized variant.
-- Question domains match the hackathon brief:
-  - Data Center: Python Basics for secure automation and Python attack mistakes
-  - Network Core: Pwn / binary exploitation for service hardening and exploit tooling
-  - Power Grid: Reverse Engineering for firmware/control-flow repair and bypass tracing
-- After each challenge, players see the correct answer, a one-line lesson,
-  explanation, and real-world cybersecurity relevance
-- Repairs, Attack Points, malware damage, and critical alerts show floating
-  feedback and visual pulses over the affected system
-- Mission objective banners and lightweight sound cues make first-time play
-  easier to follow
-- After the round, the game-over screen can open a paginated full report with
-  strengths, weak topics, and missed-question review
-- Repair and attack cooldowns are tracked separately, so the other side can
-  immediately contest the same system
-- Rounds last 200 seconds by default
-- Defenders win at time 0 if the lab has net recovered or held above the
-  starting health baseline
-- Attackers win at time 0 if the lab has net damage below the starting health
-  baseline
-- A round can still end early if every system reaches 100% or every system
-  reaches 0%
-- Attacker challenges award Attack Points instead of direct damage
-- Attacker can spend Attack Points on BLACKOUT, FALSE_ALERT, and
-  MALWARE_INJECTION
-- Specialties add +5 on matching challenges:
-  - Python Engineer: programming repair or attack bonus
-  - Cryptographer: pwn repair or attack bonus
-  - Network Analyst: reverse-engineering repair or attack bonus
-- In-game Cheatsheet summarizes the Python, pwn, and reverse-engineering
-  concepts used by challenges; the Guide explains the core loop and abilities
-
-Compatibility note: the internal JSON protocol values for team assignment and
-results are centralized in `protocol.py`. Keep server and client constants in
-sync when changing those wire values.
-
-## Code Structure
-
-- `server.py`: authoritative multiplayer state, validation, and websocket loop
-- `client.py`: Pygame rendering, input, local animation, and network bridge
-- `challenges.py`: challenge content, local generation, answer matching, and AI fallback shape
-- `game_rules.py`: pure infrastructure health, scoring, and bonus helpers
-- `protocol.py`: shared role/result wire constants and display labels
-- `config.py`: map geometry, tuning constants, systems, specialties, and server settings
-
-## Attacker Abilities
-
-- BLACKOUT costs 1 Attack Point and freezes/darkens one defender screen for 10 seconds.
-- FALSE_ALERT costs 2 Attack Points and forces a healthy system into critical health.
-- MALWARE_INJECTION costs 3 Attack Points and reduces a chosen system by 15 health.
-
-The server owns Attack Point balances, ability cooldowns, target selection,
-system health changes, and active effects. Clients only render the effects the
-server sends.
-
-Matching attacker challenge bonuses are banked as extra malware damage and are
-spent on the next MALWARE_INJECTION.
-
-## LAN Test
-
-Start the server on the host laptop, allow TCP port `8765` through the firewall,
-then connect from another computer on the same network:
-
-```powershell
-python client.py 192.168.1.25
+```bash
+python client.py localhost
 ```
 
-Replace `192.168.1.25` with the host laptop's IPv4 address.
+Enter a name, choose a specialty using `1`–`3`, press `Space` when ready, and vote for difficulty with `1`–`3`.
+
+| Control | Action |
+| --- | --- |
+| WASD / arrow keys | Move |
+| E | Interact with a nearby system |
+| X, then 1–3 | Choose an attacker ability |
+| R | Reset after the round |
+
+For LAN multiplayer, use `python client.py <host-ip>` on each other device, replacing `<host-ip>` with the host computer's local IPv4 address. The server listens on TCP port 8765; allow it on the local network firewall if needed.
+
+### Optional AI challenges
+
+Create `breach_mvp/.env` (excluded by `.gitignore`):
+
+```dotenv
+OPENAI_API_KEY=your_api_key
+OPENAI_MODEL=gpt-4.1-mini
+```
+
+Restart the server to enable adaptive challenges. Without a key or a ready AI question, the game uses local randomly generated questions. Never commit your API key.
+
+## Repository structure
+
+- `breach_mvp/server.py` — authoritative game server and AI integration.
+- `breach_mvp/client.py` — Pygame rendering, input and network client.
+- `breach_mvp/challenges.py`, `game_rules.py`, `protocol.py`, `config.py` — question bank, gameplay rules, shared protocol and configuration.
+- `breach_mvp/assets/` — game sprites.
+- `tests/` — challenge and game-rule unit tests.
+- [`Breach.pdf`](Breach.pdf) — project document.
+
+Run the unit tests from the repository root:
+
+```bash
+python -m unittest discover -s tests
+```
